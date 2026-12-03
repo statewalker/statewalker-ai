@@ -12,9 +12,18 @@
 //
 // It reads Agent Plugins 1.0 sources (a root `plugin.json` naming the 1.0 or 1.1 schema) and
 // Claude Code plugins (`.claude-plugin/plugin.json`, optional, with `agents/`, `skills/` and
-// `.mcp.json`), converted the way OpenAI's and Copilot's loaders do. Other layouts: #102.
+// `.mcp.json`), converted the way OpenAI's and Copilot's loaders do, and (#102, ./layouts.ts)
+// Gemini CLI extensions, OpenCode project layouts and pi packages. What a source has that can't be
+// converted or run is listed as unavailable (./unavailable.ts), never dropped silently.
 import type { FilesApi } from "@statewalker/webrun-files";
 import { formatFrontMatter, parseFrontMatter } from "./front-matter.js";
+import { readGemini, readOpenCode, readPi, readPiManifest } from "./layouts.js";
+import {
+  formatUnavailable,
+  UNAVAILABLE,
+  type Unavailable,
+  unavailableProblem,
+} from "./unavailable.js";
 
 export const AGENT_PLUGINS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 const ACCEPTED_SCHEMAS = [
@@ -43,17 +52,17 @@ export interface Plugin {
   /** sha-256 (hex) of its files in the standard layout. */
   hash: string;
   /** The layout it was read from. */
-  layout: "agent-plugins" | "claude-code";
+  layout: "agent-plugins" | "claude-code" | "gemini" | "opencode" | "pi";
   files: Map<string, Uint8Array>;
 }
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
-const json = (v: unknown) => enc.encode(`${JSON.stringify(v, null, 2)}\n`);
+export const json = (v: unknown) => enc.encode(`${JSON.stringify(v, null, 2)}\n`);
 
-class Rejected extends Error {}
+export class Rejected extends Error {}
 
-async function bytesOf(fs: FilesApi, path: string): Promise<Uint8Array> {
+export async function bytesOf(fs: FilesApi, path: string): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of fs.read(path)) {
@@ -70,12 +79,13 @@ async function bytesOf(fs: FilesApi, path: string): Promise<Uint8Array> {
   return out;
 }
 
-const join = (dir: string, name: string) => (dir === "/" ? `/${name}` : `${dir}/${name}`);
-const isFile = async (fs: FilesApi, path: string) => (await fs.stats(path))?.kind === "file";
-const isDir = async (fs: FilesApi, path: string) => (await fs.stats(path))?.kind === "directory";
+export const join = (dir: string, name: string) => (dir === "/" ? `/${name}` : `${dir}/${name}`);
+export const isFile = async (fs: FilesApi, path: string) => (await fs.stats(path))?.kind === "file";
+export const isDir = async (fs: FilesApi, path: string) =>
+  (await fs.stats(path))?.kind === "directory";
 
 /** Every file under a directory, by path relative to it. */
-async function filesUnder(fs: FilesApi, dir: string): Promise<string[]> {
+export async function filesUnder(fs: FilesApi, dir: string): Promise<string[]> {
   const out: string[] = [];
   if (!(await isDir(fs, dir))) return out;
   for await (const e of fs.list(dir, { recursive: true }))
@@ -83,7 +93,7 @@ async function filesUnder(fs: FilesApi, dir: string): Promise<string[]> {
   return out.sort();
 }
 
-async function children(fs: FilesApi, dir: string, kind: "file" | "directory") {
+export async function children(fs: FilesApi, dir: string, kind: "file" | "directory") {
   const out: string[] = [];
   if (!(await isDir(fs, dir))) return out;
   for await (const e of fs.list(dir)) if (e.kind === kind) out.push(e.name);
@@ -108,8 +118,10 @@ export async function hashFiles(files: ReadonlyMap<string, Uint8Array>): Promise
 }
 
 /** Collects a plugin's files, holding them to the limits. */
-class Builder {
+export class Builder {
   readonly files = new Map<string, Uint8Array>();
+  /** The components that can't be converted or run (written last, when there are any). */
+  readonly unavailable: Unavailable[] = [];
   #size = 0;
   constructor(
     readonly name: string,
@@ -128,6 +140,16 @@ class Builder {
   problem(text: string) {
     this.problems.push(`${this.name}: ${text}`);
   }
+  /** Lists a component that can't be converted or run, and reports it. */
+  unavailableItem(kind: string, name: string, reason: string) {
+    const u = { kind, name, reason };
+    this.unavailable.push(u);
+    this.problems.push(unavailableProblem(this.name, u));
+  }
+  /** How many more bytes and files the plugin may take. */
+  room(): { bytes: number; files: number } {
+    return { bytes: MAX_PLUGIN_BYTES - this.#size, files: MAX_PLUGIN_FILES - this.files.size };
+  }
 }
 
 const MANIFEST_FIELDS = [
@@ -144,7 +166,7 @@ const MANIFEST_FIELDS = [
 ] as const;
 
 /** The manifest's fields that are kept, checked as the Agent Plugins schema has them. */
-function manifestFields(m: Record<string, unknown>): Record<string, unknown> {
+export function manifestFields(m: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of ["version", "description", "homepage", "license"] as const) {
     if (m[key] === undefined) continue;
@@ -179,7 +201,7 @@ function manifestFields(m: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-async function readJson(fs: FilesApi, path: string): Promise<Record<string, unknown>> {
+export async function readJson(fs: FilesApi, path: string): Promise<Record<string, unknown>> {
   let v: unknown;
   try {
     v = JSON.parse(dec.decode(await bytesOf(fs, path)));
@@ -193,7 +215,7 @@ async function readJson(fs: FilesApi, path: string): Promise<Record<string, unkn
 }
 
 /** Copies each skill folder (an immediate child of `dir` holding a SKILL.md). */
-async function addSkills(fs: FilesApi, dir: string, b: Builder) {
+export async function addSkills(fs: FilesApi, dir: string, b: Builder) {
   for (const skill of await children(fs, dir, "directory")) {
     const root = join(dir, skill);
     if (await isFile(fs, join(root, "SKILL.md"))) await addSkill(fs, root, skill, b);
@@ -201,7 +223,7 @@ async function addSkills(fs: FilesApi, dir: string, b: Builder) {
 }
 
 /** Copies one skill folder under `skills/<name>/` (a plugin's own folders excepted). */
-async function addSkill(fs: FilesApi, root: string, name: string, b: Builder) {
+export async function addSkill(fs: FilesApi, root: string, name: string, b: Builder) {
   if (!isItemName(name)) {
     b.problem(`skill '${name}' is not a valid name; skipped`);
     return;
@@ -212,7 +234,7 @@ async function addSkill(fs: FilesApi, root: string, name: string, b: Builder) {
 }
 
 /** `mcp.json` in the standard form; Claude Code's `http` transport is Streamable HTTP. */
-function mcpOf(servers: Record<string, unknown>, b: Builder): Record<string, unknown> {
+export function mcpOf(servers: Record<string, unknown>, b: Builder): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [name, raw] of Object.entries(servers)) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -272,7 +294,7 @@ async function readAgentPlugin(
 }
 
 /** A `./`-relative path in a Claude Code manifest, resolved inside the plugin's root. */
-function inside(dir: string, rel: unknown, b: Builder): string | undefined {
+export function inside(dir: string, rel: unknown, b: Builder): string | undefined {
   if (typeof rel !== "string") return undefined;
   const parts: string[] = [];
   for (const seg of rel.replace(/^\.\//, "").split("/")) {
@@ -287,7 +309,8 @@ function inside(dir: string, rel: unknown, b: Builder): string | undefined {
   return parts.length ? `${dir}/${parts.join("/")}` : dir;
 }
 
-const listOf = (v: unknown): unknown[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+export const listOf = (v: unknown): unknown[] =>
+  v === undefined ? [] : Array.isArray(v) ? v : [v];
 
 /** Claude Code's own tool names (Read, Bash, …): Flue's file and shell tools stand for them. */
 const CLAUDE_BUILT_IN = /^[A-Z][A-Za-z]*(?:\(.*\))?$/;
@@ -379,7 +402,7 @@ async function readClaudePlugin(
     b.add("mcp.json", json({ $schema: MCP_SCHEMA, mcpServers: mcpOf(servers, b) }));
 }
 
-function parseFrontMatterSafe(text: string, path: string, b: Builder) {
+export function parseFrontMatterSafe(text: string, path: string, b: Builder) {
   try {
     return parseFrontMatter(text);
   } catch (e) {
@@ -404,12 +427,28 @@ export async function readPlugin(
     const claude = join(dir, ".claude-plugin/plugin.json");
     let layout: Plugin["layout"];
     let manifest: Record<string, unknown> = {};
+    let name: unknown;
     if (await isFile(fs, root)) {
       manifest = await readJson(fs, root);
       if (ACCEPTED_SCHEMAS.includes(String(manifest.$schema))) layout = "agent-plugins";
       else if (await isFile(fs, claude)) layout = "claude-code";
       else throw new Rejected(`plugin.json names an unsupported $schema '${manifest.$schema}'`);
-    } else layout = "claude-code";
+    } else if (await isFile(fs, claude)) layout = "claude-code";
+    else if (await isFile(fs, join(dir, "gemini-extension.json"))) {
+      layout = "gemini";
+      manifest = await readJson(fs, join(dir, "gemini-extension.json"));
+      name = manifest.name;
+    } else if (await isDir(fs, join(dir, ".opencode"))) {
+      layout = "opencode";
+      name = folder;
+    } else {
+      const pi = await readPiManifest(fs, dir, folder);
+      if (pi) {
+        layout = "pi";
+        manifest = pi.manifest;
+        name = pi.name;
+      } else layout = "claude-code";
+    }
     if (layout === "claude-code") {
       if (await isFile(fs, claude)) manifest = await readJson(fs, claude);
       else {
@@ -419,12 +458,17 @@ export async function readPlugin(
         if (!found.some(Boolean)) throw new Rejected("is not a plugin in a supported layout");
       }
     }
-    const name = manifest.name === undefined && layout === "claude-code" ? folder : manifest.name;
+    if (layout === "agent-plugins" || layout === "claude-code")
+      name = manifest.name === undefined && layout === "claude-code" ? folder : manifest.name;
     if (typeof name !== "string" || !isPluginName(name))
       throw new Rejected(`'${String(name)}' is not a valid plugin name`);
     const b = new Builder(name, problems);
     if (layout === "agent-plugins") await readAgentPlugin(fs, dir, manifest, b);
-    else await readClaudePlugin(fs, dir, manifest, b);
+    else if (layout === "claude-code") await readClaudePlugin(fs, dir, manifest, b);
+    else if (layout === "gemini") await readGemini(fs, dir, manifest, b);
+    else if (layout === "opencode") await readOpenCode(fs, dir, b);
+    else await readPi(fs, dir, manifest, b);
+    if (b.unavailable.length) b.add(UNAVAILABLE, formatUnavailable(b.unavailable));
     return {
       plugin: { name, layout, files: b.files, hash: await hashFiles(b.files) },
       problems,

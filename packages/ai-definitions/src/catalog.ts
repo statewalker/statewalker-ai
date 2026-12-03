@@ -1,8 +1,9 @@
 // Reading a catalog in the standard layout: its plugins, and the skills, agents and tools in them,
 // each named `<plugin>/<name>`.
-import type { FilesApi } from "@statewalker/webrun-files";
+import { type FilesApi, tryReadText } from "@statewalker/webrun-files";
 import { EXTENSION, isItemName, isPluginName } from "./loader.js";
 import { catalogToolDefinitions, TOOL_EXTENSION, type ToolDefinition } from "./tools.js";
+import { parseUnavailable, UNAVAILABLE, type Unavailable } from "./unavailable.js";
 
 async function dirs(fs: FilesApi, dir: string): Promise<string[]> {
   const out: string[] = [];
@@ -66,4 +67,19 @@ export async function catalogTools(catalog: FilesApi): Promise<CatalogTool[]> {
     const x = definition[TOOL_EXTENSION];
     return { id: x.id, plugin: x.plugin, operationId: x.tool, definition };
   });
+}
+
+/**
+ * What the catalog's plugins have that the harness can't convert or run (#102), each with its
+ * plugin and the reason, for a session to show.
+ */
+export async function catalogUnavailable(
+  catalog: FilesApi,
+): Promise<(Unavailable & { plugin: string })[]> {
+  const out: (Unavailable & { plugin: string })[] = [];
+  for (const plugin of await catalogPlugins(catalog)) {
+    const text = await tryReadText(catalog, `/${plugin}/${UNAVAILABLE}`);
+    for (const u of parseUnavailable(text)) out.push({ plugin, ...u });
+  }
+  return out;
 }

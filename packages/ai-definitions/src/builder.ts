@@ -15,13 +15,29 @@
 // are (they run once the code-execution ticket lands). Bare imports resolve from the plugin's own
 // `node_modules` only: nothing is fetched. Workspace and project plugins' bundles pass the
 // acceptance check (`accept`), which refuses any reach outside the language itself.
+//
+// pi packages (statewalker/statewalker-root#102) register their tools in code: the loader copies
+// each extension's sources under `tools/pi/` and lists them in `dev.cellb.harness/pi.json`. The
+// builder bundles a discovery wrapper per extension, evaluated by `describe` with a `pi` stand-in
+// that records `registerTool` calls (its other calls do nothing), then one wrapper bundle per tool
+// adapting pi's `execute(toolCallId, params, signal, onUpdate, ctx)` to `execute(input, ctx)`, the
+// text content of pi's result being the output. In the converted layouts (Gemini, OpenCode, pi) a
+// tool or extension that doesn't build is listed as unavailable and the rest of the plugin loads.
 import { bundle, type Esbuild, nodeModulesPackages } from "@statewalker/webrun-bundler";
 import { MemFilesApi } from "@statewalker/webrun-files-mem";
 import { parse as parseJs } from "acorn";
 import { analyze } from "eslint-scope";
 import { parse as parseYaml } from "yaml";
+import { PI_MANIFEST } from "./layouts.js";
 import { EXTENSION, hashFiles, type Plugin } from "./loader.js";
 import { type JsonSchema, OPERATION_ID, operationIds } from "./tools.js";
+import {
+  formatUnavailable,
+  parseUnavailable,
+  UNAVAILABLE,
+  type Unavailable,
+  unavailableProblem,
+} from "./unavailable.js";
 
 const TOOLS_DIR = `${EXTENSION}/tools`;
 /** Where the builder writes the bundles and their manifest. */
@@ -143,12 +159,14 @@ export async function buildPlugin(
   try {
     const scripts = scriptsOf(plugin);
     const found = documentOf(plugin);
-    if (!found && scripts.size === 0) return { plugin, problems: [] };
+    const extensions = piExtensionsOf(plugin);
+    if (!found && scripts.size === 0 && extensions.length === 0) return { plugin, problems: [] };
     const files = new MemFilesApi();
     for (const [path, data] of plugin.files) await files.write(`/${path}`, [data]);
     const out = new Map(plugin.files);
     for (const path of out.keys()) if (path.startsWith(`${BUILD_DIR}/`)) out.delete(path);
     const manifest: BuildManifest = { tools: {} };
+    const problems: string[] = [];
     const addBundle = async (name: string, code: string) => {
       const bundlePath = `${BUILD_DIR}/${name}.js`;
       out.set(bundlePath, enc.encode(code));
@@ -156,7 +174,6 @@ export async function buildPlugin(
     };
     if (found) {
       const ops = operationIds(found.doc);
-      const problems: string[] = [];
       for (const op of ops) {
         if (!OPERATION_ID.test(op))
           problems.push(`operationId '${op}' is not ${OPERATION_ID.source}`);
@@ -172,21 +189,11 @@ export async function buildPlugin(
       }
     } else {
       // OpenCode-style tools: each one describes itself; the document is generated from that.
+      // In the converted layouts, one that doesn't build is listed as unavailable instead.
+      const tolerant = CONVERTED.has(plugin.layout);
+      const unavailable: Unavailable[] = [];
       const paths: Record<string, unknown> = {};
-      for (const [name, s] of scripts) {
-        if (!OPERATION_ID.test(name))
-          throw new BuildFailed(`tool '${name}' is not named ${OPERATION_ID.source}`);
-        if (s.language === "python")
-          throw new BuildFailed(`${name}: a Python tool needs an OpenAPI file`);
-        if (!builder.describe)
-          throw new BuildFailed(`${name}: OpenCode-style tools need an isolate to describe them`);
-        const code = await bundleScript(files, name, s.file, builder);
-        let described: ToolDescription;
-        try {
-          described = await builder.describe(code);
-        } catch (e) {
-          throw new BuildFailed(`${name}: does not describe itself: ${(e as Error)?.message ?? e}`);
-        }
+      const addOperation = (name: string, described: ToolDescription) => {
         const args =
           described.args && typeof described.args === "object"
             ? described.args
@@ -198,22 +205,181 @@ export async function buildPlugin(
             requestBody: { content: { "application/json": { schema: args } } },
           },
         };
-        await addBundle(name, code);
+      };
+      const describeCode = async (name: string, code: string) => {
+        if (!builder.describe)
+          throw new BuildFailed(`${name}: OpenCode-style tools need an isolate to describe them`);
+        try {
+          return await builder.describe(code);
+        } catch (e) {
+          throw new BuildFailed(`${name}: does not describe itself: ${(e as Error)?.message ?? e}`);
+        }
+      };
+      for (const [name, s] of scripts) {
+        try {
+          if (!OPERATION_ID.test(name))
+            throw new BuildFailed(`tool '${name}' is not named ${OPERATION_ID.source}`);
+          if (s.language === "python")
+            throw new BuildFailed(`${name}: a Python tool needs an OpenAPI file`);
+          if (!builder.describe)
+            throw new BuildFailed(`${name}: OpenCode-style tools need an isolate to describe them`);
+          const code = await bundleScript(files, name, s.file, builder);
+          addOperation(name, await describeCode(name, code));
+          await addBundle(name, code);
+        } catch (e) {
+          if (!(e instanceof BuildFailed) || !tolerant) throw e;
+          unavailable.push({ kind: "tool", name, reason: reasonOf(name, e) });
+        }
       }
-      out.set(
-        `${TOOLS_DIR}/openapi.json`,
-        enc.encode(
-          `${JSON.stringify({ openapi: "3.1.0", info: { title: plugin.name, version: "1" }, paths }, null, 2)}\n`,
-        ),
-      );
+      for (const [i, ext] of extensions.entries()) {
+        let tools: PiTool[];
+        try {
+          if (!builder.describe)
+            throw new BuildFailed("pi extensions need an isolate to discover their tools");
+          const entry = `pi/.harness/discover-${i}.js`;
+          await files.write(`/${TOOLS_DIR}/${entry}`, [enc.encode(piDiscovery(ext))]);
+          const code = await bundleScript(files, ext, entry, builder);
+          tools = piToolsOf(await describeCode(ext, code));
+        } catch (e) {
+          if (!(e instanceof BuildFailed)) throw e;
+          unavailable.push({ kind: "extension", name: ext, reason: reasonOf(ext, e) });
+          continue;
+        }
+        for (const tool of tools) {
+          const name = tool.name;
+          try {
+            if (!OPERATION_ID.test(name))
+              throw new BuildFailed(`its name is not ${OPERATION_ID.source}`);
+            if (paths[`/${name}`] || manifest.tools[name])
+              throw new BuildFailed("another tool of the plugin has its name");
+            const entry = `pi/.harness/tool-${name}.js`;
+            await files.write(`/${TOOLS_DIR}/${entry}`, [enc.encode(piTool(ext, name))]);
+            const code = await bundleScript(files, name, entry, builder);
+            addOperation(name, { description: tool.description, args: tool.parameters });
+            await addBundle(name, code);
+          } catch (e) {
+            if (!(e instanceof BuildFailed)) throw e;
+            unavailable.push({ kind: "tool", name, reason: `${ext}: ${reasonOf(name, e)}` });
+          }
+        }
+      }
+      if (Object.keys(paths).length)
+        out.set(
+          `${TOOLS_DIR}/openapi.json`,
+          enc.encode(
+            `${JSON.stringify({ openapi: "3.1.0", info: { title: plugin.name, version: "1" }, paths }, null, 2)}\n`,
+          ),
+        );
+      if (unavailable.length) {
+        problems.push(...unavailable.map((u) => unavailableProblem(plugin.name, u)));
+        out.set(
+          UNAVAILABLE,
+          formatUnavailable([...parseUnavailable(plugin.files.get(UNAVAILABLE)), ...unavailable]),
+        );
+      }
     }
     out.set(BUILD_MANIFEST, enc.encode(`${JSON.stringify(manifest, null, 2)}\n`));
-    return { plugin: { ...plugin, files: out, hash: await hashFiles(out) }, problems: [] };
+    return { plugin: { ...plugin, files: out, hash: await hashFiles(out) }, problems };
   } catch (e) {
     if (!(e instanceof BuildFailed)) throw e;
     return { problems: [`${plugin.name}: tools: ${e.message}; not loaded`] };
   }
 }
+
+/** The layouts converted from another harness's (#102): a tool that doesn't build is unavailable. */
+const CONVERTED = new Set<Plugin["layout"]>(["gemini", "opencode", "pi"]);
+
+/** A build failure's message as an unavailable component's reason. */
+const reasonOf = (name: string, e: Error) =>
+  e.message.startsWith(`${name}: `) ? e.message.slice(name.length + 2) : e.message;
+
+// --- pi tools -------------------------------------------------------------------------------------
+
+/** The pi extensions the loader listed, by path relative to `tools/pi/`. */
+function piExtensionsOf(plugin: Plugin): string[] {
+  const data = plugin.files.get(PI_MANIFEST);
+  if (!data) return [];
+  try {
+    const list = JSON.parse(dec.decode(data))?.extensions;
+    return Array.isArray(list)
+      ? list.filter((x): x is string => typeof x === "string" && !x.includes(".."))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+interface PiTool {
+  name: string;
+  description: string;
+  parameters: JsonSchema;
+}
+
+/** The tools a discovery wrapper reported (its `args`' `x-pi-tools`). */
+function piToolsOf(described: ToolDescription): PiTool[] {
+  const list = (described.args as { "x-pi-tools"?: unknown })?.["x-pi-tools"];
+  if (!Array.isArray(list)) throw new BuildFailed("its discovery reported no tool list");
+  return list.map((t) => ({
+    name: String(t?.name ?? ""),
+    description: String(t?.description ?? ""),
+    parameters:
+      t?.parameters && typeof t.parameters === "object"
+        ? t.parameters
+        : { type: "object", properties: {} },
+  }));
+}
+
+/**
+ * Evaluates a pi extension with a `pi` stand-in: `registerTool` records the tool, every other
+ * call does nothing. Generated code, bundled with the extension and held to the same checks.
+ */
+const piPrelude = (ext: string) => `import * as extension from ${JSON.stringify(`../${ext}`)};
+const tools = [];
+const ignore = () => undefined;
+const pi = new Proxy(
+  { registerTool(t) { if (t && typeof t === "object") tools.push(t); } },
+  { get: (target, key) => (key in target ? target[key] : ignore) },
+);
+const factory = typeof extension.default === "function" ? extension.default : undefined;
+if (!factory) throw new Error("a pi extension default-exports a function of pi");
+await factory(pi);
+const plain = (v) => JSON.parse(JSON.stringify(v ?? { type: "object", properties: {} }));
+`;
+
+/** The discovery wrapper: describes itself with the extension's tools in `x-pi-tools`. */
+const piDiscovery = (ext: string) => `${piPrelude(ext)}
+export default {
+  description: "the tools of a pi extension",
+  args: {
+    type: "object",
+    "x-pi-tools": tools.map((t) => ({
+      name: String(t.name),
+      description: String(t.description ?? ""),
+      parameters: plain(t.parameters),
+    })),
+  },
+  execute() { throw new Error("a discovery wrapper does not run"); },
+};
+`;
+
+/** One pi tool as an OpenCode-style tool: pi's result's text content is the output. */
+const piTool = (ext: string, name: string) => `${piPrelude(ext)}
+const tool = tools.find((t) => t.name === ${JSON.stringify(name)});
+if (!tool || typeof tool.execute !== "function") throw new Error("the extension no longer registers this tool");
+const textOf = (r) =>
+  Array.isArray(r?.content)
+    ? r.content.filter((c) => c && c.type === "text").map((c) => String(c.text)).join("\\n")
+    : typeof r === "string" ? r : JSON.stringify(r ?? null);
+export default {
+  description: String(tool.description ?? ""),
+  args: plain(tool.parameters),
+  async execute(input, ctx) {
+    const result = await tool.execute(crypto.randomUUID(), input, ctx?.signal, ignore, { cwd: "/", ...ctx });
+    if (result?.isError) throw new Error(textOf(result) || "the tool failed");
+    return textOf(result);
+  },
+};
+`;
 
 // --- the acceptance check -------------------------------------------------------------------------
 
