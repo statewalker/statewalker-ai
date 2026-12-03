@@ -253,3 +253,43 @@ describe("the plugin hash of the layouts loaded before", () => {
     expect(read.plugin?.hash).toBe(hash);
   });
 });
+
+describe("detection between the layouts (merge-gate finding on statewalker-ai#111)", () => {
+  it("keeps a manifest-less Claude Code plugin with a prompts/ folder a Claude Code plugin", async () => {
+    const src = await sources({
+      "/p/agents/rev.md": "---\nname: rev\ndescription: Reviews.\n---\nReview.\n",
+      "/p/skills/s/SKILL.md": SKILL("s"),
+      "/p/.mcp.json": JSON.stringify({
+        mcpServers: { x: { type: "http", url: "https://x.example.com/mcp" } },
+      }),
+      "/p/prompts/README.md": "notes",
+    });
+    const read = await readPlugin(src, "/p");
+    expect(read.plugin?.layout).toBe("claude-code");
+    expect([...(read.plugin?.files.keys() ?? [])].sort()).toEqual([
+      "dev.cellb.harness/agents/rev.md",
+      "mcp.json",
+      "plugin.json",
+      "skills/s/SKILL.md",
+    ]);
+  });
+
+  it("reads or lists the Claude Code parts at the root of an OpenCode project, never drops them", async () => {
+    const src = await sources({
+      "/q/.opencode/skills/a/SKILL.md": SKILL("a"),
+      "/q/skills/b/SKILL.md": SKILL("b"),
+      "/q/agents/rev.md": "---\nname: rev\n---\nReview.\n",
+      "/q/.mcp.json": "{}",
+    });
+    const read = await readPlugin(src, "/q");
+    expect(read.plugin?.layout).toBe("opencode");
+    const files = [...(read.plugin?.files.keys() ?? [])];
+    expect(files).toEqual(expect.arrayContaining(["skills/a/SKILL.md", "skills/b/SKILL.md"]));
+    expect(read.problems).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^q: agent 'agents\/' is unavailable: /),
+        expect.stringMatching(/^q: mcp-server '\.mcp\.json' is unavailable: /),
+      ]),
+    );
+  });
+});

@@ -337,9 +337,24 @@ export async function readOpenCode(fs: FilesApi, dir: string, b: Builder) {
       b.problem(`${path} is not JSON; ignored`);
     }
   }
-  // Skills.
+  // Skills: `.opencode/skills/`, and a root `skills/` (OpenCode also reads `.agents/skills`, and a
+  // project can be a Claude Code plugin too).
   const skills = await firstDir(fs, oc, ["skills", "skill"]);
   if (skills) await addSkills(fs, skills, b);
+  await addSkills(fs, join(dir, "skills"), b);
+  // A Claude Code plugin's other parts at the root are not read in an OpenCode project: listed.
+  if (await isDir(fs, join(dir, "agents")))
+    b.unavailableItem(
+      "agent",
+      "agents/",
+      "a Claude Code agents folder is not read in an OpenCode project; use .opencode/agents/",
+    );
+  if (await isFile(fs, join(dir, ".mcp.json")))
+    b.unavailableItem(
+      "mcp-server",
+      ".mcp.json",
+      "a Claude Code .mcp.json is not read in an OpenCode project; use opencode.json's mcp",
+    );
   // Agents: Markdown files (a nested path is the id) and the config's `agent` entries.
   const agents = new Map<string, Uint8Array>();
   const addAgent = (raw: string, data: Record<string, unknown>, body: string) => {
@@ -431,8 +446,12 @@ export async function readPiManifest(
       pkg = undefined;
     }
   }
+  // Without a `pi` key, the conventional folders make a pi package only when no Claude Code part
+  // (`agents/`, `.mcp.json`) says the folder is a manifest-less Claude Code plugin.
   const conventional =
-    (await isDir(fs, join(dir, "extensions"))) || (await isDir(fs, join(dir, "prompts")));
+    ((await isDir(fs, join(dir, "extensions"))) || (await isDir(fs, join(dir, "prompts")))) &&
+    !(await isDir(fs, join(dir, "agents"))) &&
+    !(await isFile(fs, join(dir, ".mcp.json")));
   if (!isObject(pkg?.pi) && !conventional) return undefined;
   const manifest = pkg ?? {};
   // An npm name: the scope dropped, made a plugin name; else the folder's.
