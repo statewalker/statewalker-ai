@@ -27,6 +27,7 @@ export {
   catalogPlugins,
   catalogSkills,
   catalogTools,
+  catalogUnavailable,
 } from "./catalog.js";
 export { type FrontMatter, formatFrontMatter, parseFrontMatter } from "./front-matter.js";
 export {
@@ -82,4 +83,11 @@ export {
   toolName,
   toolOutput,
 } from "./tools.js";
+export {
+  formatUnavailable,
+  parseUnavailable,
+  UNAVAILABLE,
+  type Unavailable,
+  unavailableProblem,
+} from "./unavailable.js";
 export { type DefinitionsViewOptions, definitionsView } from "./view.js";
