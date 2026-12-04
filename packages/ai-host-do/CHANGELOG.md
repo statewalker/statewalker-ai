@@ -1,5 +1,18 @@
 # @statewalker/ai-host-do
 
+## 0.3.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-definitions crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies [50a7441]
+  - @statewalker/ai-definitions@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes
