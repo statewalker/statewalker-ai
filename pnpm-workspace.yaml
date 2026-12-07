@@ -7,10 +7,10 @@ catalog:
   "@changesets/cli": "^3.0.3"
   "@cloudflare/workers-types": ^5.20261107.1
   # ~1.4: pi-ai 1.5.0 dropped the `Type` export that @flue/runtime 2.3 imports.
-  "@earendil-works/pi-agent-core": ~1.4.0
-  "@earendil-works/pi-ai": ~1.4.0
+  "@earendil-works/pi-agent-core": ~1.8.0
+  "@earendil-works/pi-ai": ~1.8.0
   # Exact: the harness hosts Flue through its internal runtime APIs (statewalker/statewalker-root#128).
-  "@flue/runtime": 2.3.0
+  "@flue/runtime": 2.3.1
   # The in-process CellB host the conformance suite runs deployments on; esbuild is its peer.
   "@statewalker/cellb": 0.8.8
   # The task queue: tasks, subscriptions, leases, inboxes, the Processor contract (statewalker/statewalker-root#406).
@@ -30,14 +30,14 @@ catalog:
   # A Db over RPC with paged results and a read-only server (statewalker/statewalker-root#136).
   "@statewalker/db-rpc": ^0.1.0
   "@statewalker/db-sqlite": ^0.1.4
-  "@aws-sdk/client-s3": 3.1155.0
+  "@aws-sdk/client-s3": 3.1184.0
   # gitignore-syntax matching for the ignore rules.
   ignore: ^7.0.5
   # The AI SDK: its own UI-message-stream parser checks the harness's projection (ai-conformance only).
-  ai: 7.0.165
+  ai: 7.1.0
   zod: ^4.6.7
   # The OpenAI SDK: existing OpenAI clients drive the OpenAI projection (ai-conformance only).
-  openai: 7.19.0
+  openai: 7.69.0
   # YAML front matter of agents and skills, and OpenAPI files written in YAML (ai-definitions).
   yaml: ^2.9.1
   # SigV4 for the S3 workspace backend's fetch-based client (ai-host-do).
@@ -48,16 +48,16 @@ catalog:
   playwright: ^1.63.0
   # The conformance suite on workerd: `wrangler dev` (local workerd through Miniflare). Exact: a
   # new workerd can change what the suite sees.
-  wrangler: 4.158.0
+  wrangler: 4.171.0
   vite: ^8.3.2
   # The workbench's terminal (apps/workbench).
   "@xterm/addon-fit": ^0.11.0
   "@xterm/xterm": ^6.0.0
   # The workbench's local model engine (WebLLM on WebGPU, statewalker/statewalker-root#143).
-  "@mlc-ai/web-llm": 0.2.87
+  "@mlc-ai/web-llm": 0.2.89
   esbuild: ^0.28.2
   # The Python engine the conformance runner installs on CellB Node and in Chromium (statewalker/statewalker-root#142).
-  pyodide: 314.0.7
+  pyodide: 314.0.8
   # The Wasmer engine the conformance runner installs on CellB Node (statewalker/statewalker-root#142).
   "@wasmer/sdk": 0.19.1
   # Tool scripts are bundled by webrun-bundler on esbuild-wasm, on every runtime (statewalker/statewalker-root#130).
@@ -67,7 +67,7 @@ catalog:
   acorn: ^8.19.0
   eslint-scope: ^9.1.2
   # Property-based tests (the spec names it for ai-access).
-  fast-check: 4.10.2
+  fast-check: 4.11.0
   just-bash: ^3.6.0
   tsdown: ^0.23.0
   tsx: ^4.23.15
@@ -82,8 +82,8 @@ catalogs:
 
 overrides:
   # @flue/runtime asks for pi-ai ^1.1.0; 1.5 breaks it (see the catalog).
-  "@earendil-works/pi-ai": ~1.4.0
-  "@earendil-works/pi-agent-core": ~1.4.0
+  "@earendil-works/pi-ai": ~1.8.0
+  "@earendil-works/pi-agent-core": ~1.8.0
   # Security fixes for transitive dependencies whose parents pin a vulnerable version; remove an
   # entry once its parent ships a release with the fixed version.
   # pi-ai → openai pins undici 7.x before the fixes.
