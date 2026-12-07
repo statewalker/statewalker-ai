@@ -18,7 +18,7 @@ catalog:
   "@statewalker/webrun-biscuit": ^0.2.3
   "@statewalker/webrun-files": ^0.12.0
   # The light container: python in a Worker Loader isolate, files per operation through a capability (statewalker/statewalker-root#418).
-  "@statewalker/webrun-light-container": ^0.1.0
+  "@statewalker/webrun-light-container": ^0.2.0
   # CPython for WASI, the light container's engine the conformance runner installs on CellB Node.
   "@antonz/python-wasi": 3.12.0
   "@statewalker/webrun-files-composite": ^0.12.0
