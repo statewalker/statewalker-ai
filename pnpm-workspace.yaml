@@ -12,10 +12,10 @@ catalog:
   # Exact: the harness hosts Flue through its internal runtime APIs (statewalker/statewalker-root#128).
   "@flue/runtime": 2.3.0
   # The in-process CellB host the conformance suite runs deployments on; esbuild is its peer.
-  "@statewalker/cellb": 0.8.8
+  "@statewalker/cellb": 0.21.1
   # The task queue: tasks, subscriptions, leases, inboxes, the Processor contract (statewalker/statewalker-root#406).
   "@statewalker/shared-tasks": ^0.1.0
-  "@statewalker/webrun-biscuit": ^0.2.3
+  "@statewalker/webrun-biscuit": ^0.3.1
   "@statewalker/webrun-files": ^0.12.0
   "@statewalker/webrun-files-composite": ^0.12.0
   "@statewalker/webrun-files-mem": ^0.12.0
@@ -23,8 +23,8 @@ catalog:
   "@statewalker/webrun-files-rpc": ^0.3.0
   "@statewalker/webrun-files-s3": ^0.12.0
   "@statewalker/webrun-files-sqlite": ^0.13.1
-  "@statewalker/webrun-msgpack": ^0.15.0
-  "@statewalker/webrun-streams-ws": ^0.5.3
+  "@statewalker/webrun-msgpack": ^0.17.0
+  "@statewalker/webrun-streams-ws": ^0.6.0
   "@statewalker/db-api": ^0.1.7
   "@statewalker/db-sqlite-do": ^0.1.4
   # A Db over RPC with paged results and a read-only server (statewalker/statewalker-root#136).
@@ -42,7 +42,7 @@ catalog:
   yaml: ^2.9.1
   # SigV4 for the S3 workspace backend's fetch-based client (ai-host-do).
   aws4fetch: ^1.0.20
-  "@statewalker/webrun-rpc": ^0.16.0
+  "@statewalker/webrun-rpc": ^0.18.0
   "@types/node": ^26.6.4
   # The conformance suite on CellB in Chromium: the browser it drives, and the bundler of its host page.
   playwright: ^1.63.0
@@ -61,7 +61,7 @@ catalog:
   # The Wasmer engine the conformance runner installs on CellB Node (statewalker/statewalker-root#142).
   "@wasmer/sdk": 0.19.1
   # Tool scripts are bundled by webrun-bundler on esbuild-wasm, on every runtime (statewalker/statewalker-root#130).
-  "@statewalker/webrun-bundler": ^0.2.0
+  "@statewalker/webrun-bundler": ^0.4.2
   esbuild-wasm: ^0.28.2
   # The acceptance check of workspace and project tool bundles: parse, then every free variable.
   acorn: ^8.19.0
