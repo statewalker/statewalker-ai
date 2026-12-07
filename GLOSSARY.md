@@ -401,7 +401,7 @@ _Avoid_: pool, lease, sandbox
 Code a deployment explicitly lets run in a container engine that isn't a sandbox (Lifo); never code an agent writes unless the deployment opted the workspace in.
 
 **Layer**:
-A read-only set of files produced once by one preparation step (an image, a command and its declared input files, such as `npm install` from a lockfile), named by the hash of those inputs and mounted read-only into containers. A light container's engine is itself a layer, provided by the deployment.
+A read-only set of files produced once by one preparation step (an image, a command and its declared input files, such as `npm install` from a lockfile), named by the hash of those inputs and mounted read-only into containers and light containers alike (a light container gets it as an extra read-only `files` mount; a write there is `EROFS`). A light container's engine comes from the runtime: its host installs it (CellB: CPython for WASI), or the runtime brings its own (workerd's Python Workers); it is not shipped in the deployment's bundle.
 _Avoid_: cache, snapshot
 
 **Base image**:
