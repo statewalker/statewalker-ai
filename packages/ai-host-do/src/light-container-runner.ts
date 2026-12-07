@@ -77,7 +77,7 @@ export async function runInLightContainer(
 /**
  * The script argument made absolute against the working directory: CPython for WASI locates a
  * relative script against `/`, before the guest's bootstrap changes to `cwd`
- * (statewalker/webrun-capabilities#<bug>). Options (`-c`, `-m`, ...) and what follows them are kept.
+ * (statewalker/webrun-capabilities#17). Options (`-c`, `-m`, ...) and what follows them are kept.
  */
 export function scriptAbsolute(args: string[], cwd: string): string[] {
   const at = args.findIndex((a) => !a.startsWith("-") || a === "-");
