@@ -3,6 +3,8 @@
 //
 //   shell    just-bash, in the agent's cell (Flue's `bash` tool over the gated view)
 //   isolate  a Worker Loader isolate per run: `node` scripts, bundled on the fly, and tool bundles
+//   light-container  a Worker Loader isolate per run holding an engine (statewalker/statewalker-root#418):
+//            `python` by default, its files the session's view called back per operation
 //   engine   Pyodide or Wasmer, where the runtime's host installed one (./code-engines.ts)
 //   pool     an external executor pool: an interface only (`ExecutorPool`); not built yet
 //
@@ -23,11 +25,12 @@ import type {
 export type CodeKind = "node" | "python" | "posix";
 export const CODE_KINDS: readonly CodeKind[] = ["node", "python", "posix"];
 
-export type ExecutorKind = "shell" | "isolate" | "engine" | "pool";
+export type ExecutorKind = "shell" | "isolate" | "light-container" | "engine" | "pool";
 
 /** The executor one kind of code runs on, as the deployment picked it. */
 export type Executor =
   | { kind: "isolate" }
+  | { kind: "light-container" }
   | { kind: "engine"; engine: keyof CodeEngines; instance: CodeEngine }
   | { kind: "pool" };
 
@@ -51,7 +54,7 @@ export interface ExecutorPlan {
 
 const CHOICES: Readonly<Record<CodeKind, readonly string[]>> = {
   node: ["isolate", "pool", "off"],
-  python: ["pyodide", "wasmer", "pool", "off"],
+  python: ["light-container", "pyodide", "wasmer", "pool", "off"],
   posix: ["wasmer", "pool", "off"],
 };
 
@@ -59,15 +62,16 @@ const PROGRAM = /^[a-z0-9][a-z0-9._+-]{0,63}$/i;
 
 /**
  * The deployment's executors (`EXECUTORS`: `{"node"?, "python"?, "posix"?, "programs"?}`, each
- * kind `isolate` (node), `pyodide` or `wasmer` (an engine), `pool` or `off`), over what this
- * runtime offers: a Worker Loader (`isolate`) and the engines its host installed. A kind the
- * deployment leaves out takes the default: `node` the isolate, `python` Pyodide (else Wasmer's
- * CPython), `posix` Wasmer, each where offered. A choice the runtime does not offer is reported
+ * kind `isolate` (node), `light-container` (python), `pyodide` or `wasmer` (an engine), `pool` or
+ * `off`), over what this runtime offers: a Worker Loader (`isolate`), a light container (a Worker
+ * Loader and a Python for it, #418) and the engines its host installed. A kind the deployment
+ * leaves out takes the default: `node` the isolate, `python` the light container (else Pyodide,
+ * else Wasmer's CPython), `posix` Wasmer, each where offered. A choice the runtime does not offer is reported
  * and leaves the kind without an executor.
  */
 export function parseExecutors(
   value: unknown,
-  offered: { isolate: boolean; engines: CodeEngines },
+  offered: { isolate: boolean; lightContainer?: boolean; engines: CodeEngines },
 ): ExecutorPlan {
   const problems: string[] = [];
   let config: Record<string, unknown> = {};
@@ -86,7 +90,13 @@ export function parseExecutors(
     !!offered.engines[name]?.programs.includes(program);
   const defaults: Record<CodeKind, string> = {
     node: offered.isolate ? "isolate" : "off",
-    python: serves("pyodide", "python") ? "pyodide" : serves("wasmer", "python") ? "wasmer" : "off",
+    python: offered.lightContainer
+      ? "light-container"
+      : serves("pyodide", "python")
+        ? "pyodide"
+        : serves("wasmer", "python")
+          ? "wasmer"
+          : "off",
     posix: offered.engines.wasmer ? "wasmer" : "off",
   };
   const plan: ExecutorPlan = { executors: {}, missing: {}, programs: [], problems };
@@ -113,6 +123,14 @@ export function parseExecutors(
       else {
         plan.missing[kind] = "this runtime has no Worker Loader";
         problems.push("EXECUTORS.node: no Worker Loader here");
+      }
+      continue;
+    }
+    if (choice === "light-container") {
+      if (offered.lightContainer) plan.executors[kind] = { kind: "light-container" };
+      else {
+        plan.missing[kind] = "this runtime has no light container";
+        problems.push(`EXECUTORS.${kind}: no light container here`);
       }
       continue;
     }

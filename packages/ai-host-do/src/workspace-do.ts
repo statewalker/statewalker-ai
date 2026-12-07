@@ -226,6 +226,7 @@ import {
   nameOf,
   verifyToken,
 } from "./env.js";
+import { lightContainerOffered } from "./light-container-runner.js";
 import {
   editLimitsFile,
   LIMITS_FILE,
@@ -572,6 +573,7 @@ export class Workspace extends DurableObject<Env> {
   #executors(): ExecutorPlan {
     this.#plan ??= parseExecutors(this.env.EXECUTORS, {
       isolate: !!this.env.LOADER,
+      lightContainer: lightContainerOffered(this.env.LOADER),
       engines: codeEngines(),
     });
     return this.#plan;

@@ -12,11 +12,15 @@ catalog:
   # Exact: the harness hosts Flue through its internal runtime APIs (statewalker/statewalker-root#128).
   "@flue/runtime": 2.3.0
   # The in-process CellB host the conformance suite runs deployments on; esbuild is its peer.
-  "@statewalker/cellb": 0.8.8
+  "@statewalker/cellb": 0.21.1
   # The task queue: tasks, subscriptions, leases, inboxes, the Processor contract (statewalker/statewalker-root#406).
   "@statewalker/shared-tasks": ^0.1.0
   "@statewalker/webrun-biscuit": ^0.2.3
   "@statewalker/webrun-files": ^0.12.0
+  # The light container: python in a Worker Loader isolate, files per operation through a capability (statewalker/statewalker-root#418).
+  "@statewalker/webrun-light-container": ^0.1.0
+  # CPython for WASI, the light container's engine the conformance runner installs on CellB Node.
+  "@antonz/python-wasi": 3.12.0
   "@statewalker/webrun-files-composite": ^0.12.0
   "@statewalker/webrun-files-mem": ^0.12.0
   "@statewalker/webrun-files-node": ^0.12.0

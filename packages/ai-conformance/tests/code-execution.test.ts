@@ -84,8 +84,10 @@ const vars = (extra: Record<string, string> = {}) => ({
   CATALOG: JSON.stringify(CATALOG),
   DEFAULT_AGENT: "code/default",
   EXEC_TIMEOUT_MS: "6000",
-  // WASIX programs the `bash` tool routes to the posix executor.
-  EXECUTORS: JSON.stringify({ programs: ["rg", "tee"] }),
+  // WASIX programs the `bash` tool routes to the posix executor. `python` stays on the engine these
+  // scenarios are about (copy-in and write-back); the light container, its default where offered,
+  // is tests/light-container.test.ts (statewalker/statewalker-root#418).
+  EXECUTORS: JSON.stringify({ python: "pyodide", programs: ["rg", "tee"] }),
   ...extra,
 });
 

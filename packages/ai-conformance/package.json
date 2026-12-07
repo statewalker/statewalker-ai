@@ -39,6 +39,7 @@
     "@statewalker/ai-openai-compat": "workspace:^",
     "@statewalker/ai-uhp": "workspace:^",
     "pyodide": "catalog:",
-    "@wasmer/sdk": "catalog:"
+    "@wasmer/sdk": "catalog:",
+    "@antonz/python-wasi": "catalog:"
   }
 }

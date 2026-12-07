@@ -2,12 +2,15 @@
 // process (here: a Worker project, wrangler config + main, loaded by @statewalker/cellb with its
 // vars overridden for the run and its cells in a fresh directory), CellB in Chromium
 // (browser-deployment.ts), CellD or workerd (process-deployment.ts).
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { installCodeEngines } from "@statewalker/ai-environment/code-engines";
+import {
+  installCodeEngines,
+  installLightContainerEngines,
+} from "@statewalker/ai-environment/code-engines";
 import { pyodideEngine, pyodideNodeHost } from "@statewalker/ai-environment/pyodide";
 import { wasmerEngine } from "@statewalker/ai-environment/wasmer";
 import { loadProject } from "@statewalker/cellb/node";
@@ -66,6 +69,11 @@ export const CAN = {
    * POSIX programs answer ENOSYS.
    */
   python: RUNTIME === "node" || RUNTIME === "browser",
+  /**
+   * The light container (statewalker/statewalker-root#418): `python` in a Worker Loader isolate,
+   * CPython for WASI installed by CellB Node's host (this runner), workerd's own Python on workerd.
+   */
+  lightContainer: RUNTIME === "node" || RUNTIME === "workerd",
   /** WASIX programs on a Wasmer engine, live over the session's files: CellB in a browser and on Node. */
   posix: RUNTIME === "node" || RUNTIME === "browser",
   /**
@@ -148,6 +156,17 @@ if (RUNTIME === "node")
       sdkDist: dirname(fileURLToPath(import.meta.resolve("@wasmer/sdk"))),
       cache: mkdirSync(WASMER_CACHE, { recursive: true }) ?? WASMER_CACHE,
     }),
+  });
+
+// The light container's engine on CellB Node (statewalker/statewalker-root#418): CPython for WASI,
+// compiled once by the host, as an operator's host would install it.
+if (RUNTIME === "node")
+  installLightContainerEngines({
+    python: await (
+      globalThis as unknown as { WebAssembly: { compile(bytes: Uint8Array): Promise<object> } }
+    ).WebAssembly.compile(
+      readFileSync(createRequire(import.meta.url).resolve("@antonz/python-wasi/dist/python.wasm")),
+    ),
   });
 
 /** Starts the Worker project on CellB Node, in this process. */

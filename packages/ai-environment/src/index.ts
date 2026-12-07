@@ -13,6 +13,9 @@ export {
   type EngineResult,
   type EngineRun,
   installCodeEngines,
+  installLightContainerEngines,
+  type LightContainerEngines,
+  lightContainerEngines,
 } from "./code-engines.js";
 export {
   DATABASES_FILE,
