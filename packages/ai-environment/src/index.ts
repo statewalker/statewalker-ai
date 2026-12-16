@@ -95,6 +95,21 @@ export {
 } from "./gated-files.js";
 export { IGNORE_FILE, ignoreRules } from "./ignore-rules.js";
 export {
+  hashLayerInputs,
+  type ImageHistory,
+  type LayerEgressOptions,
+  type LayerEngine,
+  type LayerInputs,
+  type LayerMount,
+  type LayerRun,
+  type LayerRunResult,
+  layerEgressFetch,
+  layerInputsRecord,
+  type PreparedLayer,
+  type PrepareLayerOptions,
+  prepareLayer,
+} from "./layers.js";
+export {
   ASK_LEVELS,
   breachText,
   type ChargeOptions,

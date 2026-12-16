@@ -70,7 +70,11 @@
     "@earendil-works/pi-ai": "catalog:",
     "@statewalker/ai-access": "workspace:^",
     "@statewalker/db-api": "catalog:",
+    "@statewalker/vcs-core": "catalog:",
+    "@statewalker/vcs-images": "catalog:",
+    "@statewalker/vcs-store-files": "catalog:",
     "@statewalker/webrun-files": "catalog:",
+    "@statewalker/webrun-files-composite": "catalog:",
     "@statewalker/webrun-files-mem": "catalog:",
     "@statewalker/webrun-files-rpc": "catalog:",
     "@statewalker/webrun-files-sqlite": "catalog:",
@@ -82,7 +86,11 @@
     "typescript": "catalog:",
     "vitest": "catalog:",
     "@statewalker/db-sqlite-do": "catalog:",
-    "fast-check": "catalog:"
+    "fast-check": "catalog:",
+    "@statewalker/webrun-light-container": "catalog:",
+    "quickjs-emscripten-core": "catalog:",
+    "@jitl/quickjs-wasmfile-release-asyncify": "catalog:",
+    "@statewalker/webrun-files-node": "catalog:"
   },
   "engines": {
     "node": ">=22.13"

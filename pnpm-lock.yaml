@@ -21,6 +21,9 @@ catalogs:
     '@flue/runtime':
       specifier: 2.3.0
       version: 2.3.0
+    '@jitl/quickjs-wasmfile-release-asyncify':
+      specifier: ^0.32.0
+      version: 0.32.0
     '@mlc-ai/web-llm':
       specifier: 0.2.87
       version: 0.2.87
@@ -39,6 +42,15 @@ catalogs:
     '@statewalker/shared-tasks':
       specifier: ^0.1.0
       version: 0.1.0
+    '@statewalker/vcs-core':
+      specifier: ^0.19.0
+      version: 0.19.0
+    '@statewalker/vcs-images':
+      specifier: ^0.1.0
+      version: 0.1.0
+    '@statewalker/vcs-store-files':
+      specifier: ^0.20.0
+      version: 0.20.0
     '@statewalker/webrun-biscuit':
       specifier: ^0.2.3
       version: 0.2.3
@@ -49,8 +61,8 @@ catalogs:
       specifier: ^0.12.0
       version: 0.12.1
     '@statewalker/webrun-files-composite':
-      specifier: ^0.12.0
-      version: 0.12.1
+      specifier: ^0.13.0
+      version: 0.13.0
     '@statewalker/webrun-files-mem':
       specifier: ^0.12.0
       version: 0.12.1
@@ -66,6 +78,9 @@ catalogs:
     '@statewalker/webrun-files-sqlite':
       specifier: ^0.13.1
       version: 0.13.3
+    '@statewalker/webrun-light-container':
+      specifier: ^0.1.0
+      version: 0.1.0
     '@statewalker/webrun-msgpack':
       specifier: ^0.15.0
       version: 0.15.0
@@ -123,6 +138,9 @@ catalogs:
     pyodide:
       specifier: 314.0.7
       version: 314.0.7
+    quickjs-emscripten-core:
+      specifier: ^0.32.0
+      version: 0.32.0
     tsdown:
       specifier: ^0.23.0
       version: 0.23.7
@@ -336,7 +354,7 @@ importers:
         version: 0.12.1
       '@statewalker/webrun-files-composite':
         specifier: 'catalog:'
-        version: 0.12.1
+        version: 0.13.0
       '@statewalker/webrun-files-mem':
         specifier: 'catalog:'
         version: 0.12.1
@@ -377,9 +395,21 @@ importers:
       '@statewalker/db-api':
         specifier: 'catalog:'
         version: 0.1.7
+      '@statewalker/vcs-core':
+        specifier: 'catalog:'
+        version: 0.19.0
+      '@statewalker/vcs-images':
+        specifier: 'catalog:'
+        version: 0.1.0
+      '@statewalker/vcs-store-files':
+        specifier: 'catalog:'
+        version: 0.20.0
       '@statewalker/webrun-files':
         specifier: 'catalog:'
         version: 0.12.1
+      '@statewalker/webrun-files-composite':
+        specifier: 'catalog:'
+        version: 0.13.0
       '@statewalker/webrun-files-mem':
         specifier: 'catalog:'
         version: 0.12.1
@@ -393,15 +423,27 @@ importers:
         specifier: 'catalog:'
         version: 7.0.16
     devDependencies:
+      '@jitl/quickjs-wasmfile-release-asyncify':
+        specifier: 'catalog:'
+        version: 0.32.0
       '@statewalker/db-sqlite-do':
         specifier: 'catalog:'
         version: 0.1.4
+      '@statewalker/webrun-files-node':
+        specifier: 'catalog:'
+        version: 0.12.1
+      '@statewalker/webrun-light-container':
+        specifier: 'catalog:'
+        version: 0.1.0
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.4
       fast-check:
         specifier: 'catalog:'
         version: 4.10.2
+      quickjs-emscripten-core:
+        specifier: 'catalog:'
+        version: 0.32.0
       tsdown:
         specifier: 'catalog:'
         version: 0.23.7(tsx@4.23.15)(typescript@7.0.2)
@@ -498,7 +540,7 @@ importers:
         version: 0.12.1
       '@statewalker/webrun-files-composite':
         specifier: 'catalog:'
-        version: 0.12.1
+        version: 0.13.0
       '@statewalker/webrun-files-mem':
         specifier: 'catalog:'
         version: 0.12.1
@@ -547,7 +589,7 @@ importers:
         version: 0.12.1
       '@statewalker/webrun-files-composite':
         specifier: 'catalog:'
-        version: 0.12.1
+        version: 0.13.0
       '@statewalker/webrun-files-mem':
         specifier: 'catalog:'
         version: 0.12.1
@@ -1340,6 +1382,12 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@jitl/quickjs-ffi-types@0.32.0':
+    resolution: {integrity: sha512-v9T+GQpmk43VDJ7d72sf0Nexhk+ArvtUihW27dy7lqAl0zBObFKtSBBIm5RBjwIhE8VwsPPm9PNuvPvNqLWUEg==}
+
+  '@jitl/quickjs-wasmfile-release-asyncify@0.32.0':
+    resolution: {integrity: sha512-3oSwPfja12ICz4aIblB58cuY8JlEq5Txt8Cut4VLo+LH47QN+mzCnSgnbB03hWzg1LBcc+VyyI9UOag7a1NF+Q==}
+
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
 
@@ -1737,6 +1785,21 @@ packages:
   '@statewalker/shared-tasks@0.1.0':
     resolution: {integrity: sha512-4LvefLJXoQHmcMNtY7e5qndxLdFPHcayeWCkVaNvHAWk2Btd3dFL2EfM5xR8nmIowlPVea1dbxpYB6ZgNKEPdw==}
 
+  '@statewalker/vcs-core@0.19.0':
+    resolution: {integrity: sha512-o7otiXApqxJRw7MykDZfthBGETJjGCkizV5ie/MXeP3tReWThle2DGYmXR+Dola2zBV/SqXiErxLY9V7gydY2Q==}
+
+  '@statewalker/vcs-images@0.1.0':
+    resolution: {integrity: sha512-+eNqEVulyxYb3mnhAgpefvRqfRevKgHhJ/9JwtZG6LBiPAC3lpEQ4gXk7Jny3d/p2hl7hEVrWSGjqZuL/x+GfA==}
+
+  '@statewalker/vcs-store-files@0.20.0':
+    resolution: {integrity: sha512-0uCNElk0zuHkarSGWl/2tSTkLYQ/Er+ZP87M8HLbzdARp0FEdTbBCckvJI0rbBqrfceorcsIJxIF+PbbBRPHKw==}
+
+  '@statewalker/vcs-utils@0.15.0':
+    resolution: {integrity: sha512-NRkHdHv/n8Np8Z4Q1Ehr4l+wtCyAZ0VNuPlqlMDK7LWVg2itAoHM2OFF1pd1sQqst6fZLlPH0gXM3Wnvz7HBnQ==}
+
+  '@statewalker/vcs-working-tree@0.20.0':
+    resolution: {integrity: sha512-LRPA3Fx7mg87m4gy88HlDaqixooQv5qD/hOiUxGRnslrKGQQoMbGKlNJuda7An6ZzPslffNTYQ+XsdFjxXpN3g==}
+
   '@statewalker/webrun-biscuit@0.2.3':
     resolution: {integrity: sha512-OgdQqAzzmDI2OQd8Mt1pWlEkAbshIbql0lbRitBqCVAZG0zuGtAS+K2qSoTEczdDGWUrAH+hm/cD9UdoDOXfJA==}
 
@@ -1748,8 +1811,8 @@ packages:
   '@statewalker/webrun-files-browser@0.10.4':
     resolution: {integrity: sha512-pDJMi8hH7loBb9rGxRaSib+gC4tEEWIgOvxAeNI54yyKyX5Z/G4oxUB99EkgcpGjmPfp76EX0a8Tkxju+Uegtw==}
 
-  '@statewalker/webrun-files-composite@0.12.1':
-    resolution: {integrity: sha512-D+0mjEd/hVZA4PILVS3gyysacjZTnadh69TKTTuUJY1fCPTXdi6Ia3B2wi1a2koEpNt/kT/i6D/8nJbD9xDfdQ==}
+  '@statewalker/webrun-files-composite@0.13.0':
+    resolution: {integrity: sha512-Z7e4Ab5qerDyuhxnl0cadpHbmZQC2qcyhO484IVkCU9yab+z7iHXs4ET+6cO6LYt5sXlmflYU9dx91drTM5yVA==}
 
   '@statewalker/webrun-files-mem@0.10.5':
     resolution: {integrity: sha512-wqG60HcJHexyC/hClsHoSg+fRCfdYJ52/2R0PXkrMRaGmvwEUjhlQerTxYAHNSrvJwt61RIAsEWVFYRK980hfg==}
@@ -1787,6 +1850,9 @@ packages:
   '@statewalker/webrun-http-streams@0.4.2':
     resolution: {integrity: sha512-wY3bX47I0aUO52x3E3seOlHzLkiqyNAFCCRxiB6oMzvRmtgBdGoeRNzNrelLQIxCTTNYPdRCzaZka4sBfW7TTA==}
 
+  '@statewalker/webrun-light-container@0.1.0':
+    resolution: {integrity: sha512-c1iHNxn0QFomvw7rdj5Kkb92laCsicsIbEp4oV3MizZUNRh9N/IBjOfvcvtn4tDncQio4Eli32aZPAERFkLQ1A==}
+
   '@statewalker/webrun-modules@0.4.0':
     resolution: {integrity: sha512-F0h6bHGQwxXiXBayjeWzMddf+5C9VGHfW8sRZCKGLeZB4Q71Dv2Jg+GOzz9zmwCDrNoEVZFk3G4UlskHFpqY8Q==}
 
@@ -1798,6 +1864,9 @@ packages:
 
   '@statewalker/webrun-rpc@0.16.0':
     resolution: {integrity: sha512-npG70FkzvFtPW0sf6S+rUGKPwWw/k5ayyoIOw7TMDoSbfqxbuNbg8/J8SGLyyZEEmUeIkEea8HoTfRQy9igvkA==}
+
+  '@statewalker/webrun-storage@0.3.0':
+    resolution: {integrity: sha512-wesw3JZy4CAe3iaZESPAPPlfqhQOZ4gN2OGeD0jG9gU+6a+LU+mg0xN3HmDaM0ZBKUWDrVP+1BPEJnASgGvJHQ==}
 
   '@statewalker/webrun-streams-ws@0.5.3':
     resolution: {integrity: sha512-BNSty94Ez9+pdl8B/SdQM/pati3uqQB14pVKBfOFWObFF0ZGXRZ7oEo9hMprQliLGiWsVD1sR23qGgJtocOd0Q==}
@@ -2791,6 +2860,9 @@ packages:
   package-manager-detector@1.8.0:
     resolution: {integrity: sha512-yQA4H19AmPEoMUeavPMDIe1higySl/gH/yaQrkT/s07Qp+7pp2hYz30N3z2l5BkjVkF9Ow6o0wjJamm2y7Sn0A==}
 
+  pako@3.0.3:
+    resolution: {integrity: sha512-tmrebBBYI5FOw8QICGwJNqE8fotC8R+gwcxOvoFNv+GKehOI6Lc6YBolNcQNnC4v96l1wt7rh102ifD4kVeZAQ==}
+
   papaparse@5.7.1:
     resolution: {integrity: sha512-qOR+UDWv6D3hMxnWWOk0ZpBdCkd+kw5Yh7aXOaNSQU8A+73EA2bhW7EiUix/hY0yulUi5FRvt7PpYSI2VDvY0g==}
 
@@ -2882,6 +2954,9 @@ packages:
 
   quansync@1.0.0:
     resolution: {integrity: sha512-5xZacEEufv3HSTPQuchrvV6soaiACMFnq1H8wkVioctoH3TRha9Sz66lOxRwPK/qZj7HPiSveih9yAyh98gvqA==}
+
+  quickjs-emscripten-core@0.32.0:
+    resolution: {integrity: sha512-QFnPfjFey8EqknSrSxe1hZrf1/8z7/6s1QzGOmKo6++02r7QRRX7ZoyNaZh7JuVjWsVW87KnQrbZqnHkOAzUyg==}
 
   rc@1.2.8:
     resolution: {integrity: sha512-y3bGgqKj3QBdxLbLkomlohkvsA8gdAiUQlSBJnBhfn+BPxg4bc62d8TcBW15wavDfgexCgccckhcZvywyQYPOw==}
@@ -4128,6 +4203,12 @@ snapshots:
   '@img/sharp-win32-x64@0.35.5':
     optional: true
 
+  '@jitl/quickjs-ffi-types@0.32.0': {}
+
+  '@jitl/quickjs-wasmfile-release-asyncify@0.32.0':
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.32.0
+
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -4456,6 +4537,35 @@ snapshots:
 
   '@statewalker/shared-tasks@0.1.0': {}
 
+  '@statewalker/vcs-core@0.19.0':
+    dependencies:
+      '@statewalker/vcs-utils': 0.15.0
+      '@statewalker/webrun-storage': 0.3.0
+
+  '@statewalker/vcs-images@0.1.0':
+    dependencies:
+      '@statewalker/vcs-core': 0.19.0
+      '@statewalker/vcs-utils': 0.15.0
+      '@statewalker/webrun-files-composite': 0.13.0
+
+  '@statewalker/vcs-store-files@0.20.0':
+    dependencies:
+      '@statewalker/vcs-core': 0.19.0
+      '@statewalker/vcs-utils': 0.15.0
+      '@statewalker/vcs-working-tree': 0.20.0
+
+  '@statewalker/vcs-utils@0.15.0':
+    dependencies:
+      '@noble/hashes': 2.4.0
+      '@statewalker/webrun-files': 0.12.1
+      '@statewalker/webrun-files-mem': 0.12.1
+      pako: 3.0.3
+
+  '@statewalker/vcs-working-tree@0.20.0':
+    dependencies:
+      '@statewalker/vcs-core': 0.19.0
+      '@statewalker/vcs-utils': 0.15.0
+
   '@statewalker/webrun-biscuit@0.2.3':
     dependencies:
       '@noble/curves': 2.4.0
@@ -4472,7 +4582,7 @@ snapshots:
     dependencies:
       '@statewalker/webrun-files': 0.10.5
 
-  '@statewalker/webrun-files-composite@0.12.1':
+  '@statewalker/webrun-files-composite@0.13.0':
     dependencies:
       '@statewalker/webrun-files': 0.12.1
 
@@ -4522,6 +4632,10 @@ snapshots:
     dependencies:
       '@statewalker/webrun-streams': 0.2.3
 
+  '@statewalker/webrun-light-container@0.1.0':
+    dependencies:
+      quickjs-emscripten-core: 0.32.0
+
   '@statewalker/webrun-modules@0.4.0':
     dependencies:
       '@jspm/core': 2.1.0
@@ -4548,6 +4662,10 @@ snapshots:
   '@statewalker/webrun-rpc@0.16.0':
     dependencies:
       '@statewalker/webrun-streams': 0.6.2
+
+  '@statewalker/webrun-storage@0.3.0':
+    dependencies:
+      '@statewalker/webrun-files': 0.12.1
 
   '@statewalker/webrun-streams-ws@0.5.3':
     dependencies:
@@ -5445,6 +5563,8 @@ snapshots:
 
   package-manager-detector@1.8.0: {}
 
+  pako@3.0.3: {}
+
   papaparse@5.7.1: {}
 
   partial-json@0.1.7: {}
@@ -5532,6 +5652,10 @@ snapshots:
       - utf-8-validate
 
   quansync@1.0.0: {}
+
+  quickjs-emscripten-core@0.32.0:
+    dependencies:
+      '@jitl/quickjs-ffi-types': 0.32.0
 
   rc@1.2.8:
     dependencies:
