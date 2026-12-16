@@ -1,5 +1,18 @@
 # @statewalker/ai-openai-compat
 
+## 0.3.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-sessions crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies
+  - @statewalker/ai-sessions@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes
