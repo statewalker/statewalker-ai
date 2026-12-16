@@ -123,6 +123,17 @@ export async function layerInputsRecord(
   history: Pick<ImageHistory, "blobs">,
   layer: LayerInputs,
 ): Promise<string> {
+  return (await readLayerInputs(history, layer)).record;
+}
+
+/**
+ * The inputs record, and the bytes of each input it names, read once: the step is given exactly
+ * the content whose blob ids the record holds, whatever the workspace's files become meanwhile.
+ */
+async function readLayerInputs(
+  history: Pick<ImageHistory, "blobs">,
+  layer: LayerInputs,
+): Promise<{ record: string; contents: Map<string, Uint8Array> }> {
   const { command } = layer;
   if (!Array.isArray(command) || !command.length || command.some((a) => typeof a !== "string"))
     throw codedError("EINVAL", "a layer's command is a non-empty list of strings");
@@ -138,13 +149,16 @@ export async function layerInputsRecord(
   }
   paths.sort(byBytes);
   const lines = [`command ${JSON.stringify(command)}`];
+  const contents = new Map<string, Uint8Array>();
   for (const path of paths) {
-    const id = await history.blobs.store([await readInput(layer.files, path)]);
+    const bytes = await readInput(layer.files, path);
+    contents.set(path, bytes);
+    const id = await history.blobs.store([bytes]);
     lines.push(`input ${JSON.stringify(path)} ${id}`);
   }
   if (layer.base !== undefined) lines.push(`base ${layer.base}`);
   lines.push(`engine ${layer.engine}`);
-  return lines.join("\n");
+  return { record: lines.join("\n"), contents };
 }
 
 /** The hash that names a layer: `sha256-<hex>` of its inputs record. */
@@ -265,7 +279,7 @@ async function opened(
  */
 export async function prepareLayer(options: PrepareLayerOptions): Promise<PreparedLayer> {
   const { history, engine } = options;
-  const inputsRecord = await layerInputsRecord(history, {
+  const { record: inputsRecord, contents } = await readLayerInputs(history, {
     command: options.command,
     inputs: options.inputs,
     files: options.files,
@@ -296,8 +310,7 @@ export async function prepareLayer(options: PrepareLayerOptions): Promise<Prepar
     }
     // The step sees its declared inputs alone; what it changes lands in `changes`.
     const given = new MemFilesApi();
-    for (const path of options.inputs.map(inputPath))
-      await given.write(`/${path}`, [await readInput(options.files, path)]);
+    for (const [path, bytes] of contents) await given.write(`/${path}`, [bytes]);
     const changes = new MemFilesApi();
     const result = await engine.run({
       argv: [...options.command],

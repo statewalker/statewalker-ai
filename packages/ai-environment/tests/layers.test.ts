@@ -234,6 +234,45 @@ describe("prepareLayer", () => {
     expect(await files.exists("/node_modules")).toBe(false);
   });
 
+  it("runs the step on the very bytes its hash names, even when the file changes meanwhile", async () => {
+    const history = await memoryRepository();
+    const files = await project({ "/package-lock.json": LOCK });
+    // every read after the first sees other content, as if the workspace were rewritten
+    let reads = 0;
+    const changing = new Proxy(files, {
+      get(target, key, receiver) {
+        if (key === "read")
+          return (path: string, o?: unknown) =>
+            ++reads === 1
+              ? target.read(path, o as never)
+              : (async function* () {
+                  yield new TextEncoder().encode("rewritten");
+                })();
+        const v = Reflect.get(target, key, receiver);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    let given = "";
+    const layer = await prepareLayer({
+      history,
+      engine: {
+        id: "lifo@1.4.0",
+        async run(run) {
+          given = (await readText(run.files, "/package-lock.json")) ?? "";
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      },
+      fetch: registryFetch(),
+      command: ["npm", "ci"],
+      inputs: ["package-lock.json"],
+      files: changing,
+      author: BUILDER,
+    });
+    expect(given).toBe(LOCK);
+    const blob = await history.blobs.store([new TextEncoder().encode(LOCK)]);
+    expect(layer.inputsRecord).toContain(`input "package-lock.json" ${blob}`);
+  });
+
   it("gives the step only the inputs it declared", async () => {
     const history = await memoryRepository();
     const files = await project({ "/package-lock.json": LOCK, "/secret.env": "TOKEN=1" });
