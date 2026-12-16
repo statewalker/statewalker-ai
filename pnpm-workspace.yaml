@@ -24,7 +24,7 @@ catalog:
   "@statewalker/webrun-files-s3": ^0.12.0
   "@statewalker/webrun-files-sqlite": ^0.13.1
   "@statewalker/webrun-msgpack": ^0.15.0
-  "@statewalker/webrun-streams-ws": ^0.5.3
+  "@statewalker/webrun-streams-ws": ^0.6.0
   "@statewalker/db-api": ^0.1.7
   "@statewalker/db-sqlite-do": ^0.1.4
   # A Db over RPC with paged results and a read-only server (statewalker/statewalker-root#136).
