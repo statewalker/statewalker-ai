@@ -69,5 +69,41 @@ The layer's files are pinned to its commit's tree and refuse every change with `
 mount entry is what a light container takes in `capabilities.files` and a container in its
 mounts.
 
+### The deployment's store and the workspaces' repositories
+
+Each deployment keeps one bare git repository for its images and published layers
+(statewalker/statewalker-root#818, the ADR's sections 4 and 6). Each workspace has its own
+repository beside it, whose `objects/info/alternates` names the store's objects directory: the
+workspace reads every published object and writes only its own, and native git opens it as it is.
+
+```typescript
+import {
+  gcDeployment, mountImage, openDeploymentStore, openWorkspaceRepository, publishImage,
+} from "@statewalker/ai-environment";
+
+const deployment = await openDeploymentStore({ files });             // /deployment.git
+const workspace = await openWorkspaceRepository({ files, gitDir: "/workspaces/alpha.git", deployment });
+// ... prepareLayer({ history: workspace.history, ... }), writeImage(workspace.history, ...)
+
+// only a deployment admin publishes (DeploymentAdmin from @statewalker/ai-access)
+await publishImage({ deployment, workspace, authority, capability, image: commit,
+  name: "projects/alpha", tag: "1.0" });
+
+// a session mounts by commit id; a ref name is resolved once, then the image is checked
+const image = await mountImage(workspace.history, "refs/images/projects/alpha/1.0");
+image.mount(); // { path: image.mountPath, files, readOnly: true }
+
+// gc keeps what every workspace borrows (as refs/borrowed/<id> in the store)
+await gcDeployment({ deployment, workspaces: [workspace] });
+```
+
+`publishLayer` and `publishImage` check the admin capability before anything is read or written
+(`EACCES`), refuse what is not a layer or an image (`EINVAL`), copy the objects the store lacks,
+and set the ref last. `mountImage` refuses an image whose parents are not its manifest's layers in
+order, or whose layer trees are not the manifest's (`EIO`). `gcDeployment` must be given every
+workspace that borrows; a handle opened elsewhere before a repack of the store reads its
+alternates again with `refreshAlternates`. To detach a workspace, run `git repack -a -d` in it and
+remove its alternates file.
+
 The harness is reached by clients through the session API of a running deployment, not through
 these packages; they are the deployment's parts.

@@ -429,6 +429,9 @@ importers:
       '@statewalker/db-sqlite-do':
         specifier: 'catalog:'
         version: 0.1.4
+      '@statewalker/webrun-biscuit':
+        specifier: 'catalog:'
+        version: 0.2.3
       '@statewalker/webrun-files-node':
         specifier: 'catalog:'
         version: 0.12.1
