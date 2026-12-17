@@ -1,5 +1,37 @@
 # @statewalker/ai-host-do
 
+## 0.5.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-access crosses a breaking line
+  - @statewalker/ai-environment crosses a breaking line
+  - @statewalker/ai-flue crosses a breaking line
+  - @statewalker/ai-definitions crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [edcde1e]
+- Updated dependencies [edcde1e]
+  - @statewalker/ai-definitions@0.4.0
+  - @statewalker/ai-flue@0.4.0
+  - @statewalker/ai-memory@0.3.0
+  - @statewalker/ai-openai-compat@0.4.0
+  - @statewalker/ai-sessions@0.4.0
+  - @statewalker/ai-uhp-client@0.4.0
+  - @statewalker/ai-uhp@0.4.0
+  - @statewalker/ai-access@0.3.0
+  - @statewalker/ai-environment@0.4.0
+
 ## 0.4.0
 
 ### Minor Changes

@@ -1,5 +1,18 @@
 # @statewalker/ai-definitions
 
+## 0.4.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-access crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies [edcde1e]
+  - @statewalker/ai-access@0.3.0
+
 ## 0.3.1
 
 ### Patch Changes
