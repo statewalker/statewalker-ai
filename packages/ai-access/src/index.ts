@@ -46,6 +46,7 @@ export {
   type TranscriptEntry,
   type TranscriptItem,
 } from "./classifier.js";
+export { DeploymentAdmin, PUBLISHED_REF_PREFIXES } from "./deployment-admin.js";
 export {
   type CodedError,
   codedError,

@@ -95,6 +95,25 @@ export {
 } from "./gated-files.js";
 export { IGNORE_FILE, ignoreRules } from "./ignore-rules.js";
 export {
+  BORROWED_REF_PREFIX,
+  type GcDeploymentOptions,
+  type GcDeploymentResult,
+  gcDeployment,
+  type MountedImage,
+  mountImage,
+  type OpenDeploymentStoreOptions,
+  type OpenWorkspaceRepositoryOptions,
+  openDeploymentStore,
+  openWorkspaceRepository,
+  type Published,
+  type PublishImageOptions,
+  type PublishLayerOptions,
+  publishImage,
+  publishLayer,
+  refreshAlternates,
+  type StoreRepository,
+} from "./layer-store.js";
+export {
   hashLayerInputs,
   type ImageHistory,
   type LayerEgressOptions,

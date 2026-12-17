@@ -90,7 +90,8 @@
     "@statewalker/webrun-light-container": "catalog:",
     "quickjs-emscripten-core": "catalog:",
     "@jitl/quickjs-wasmfile-release-asyncify": "catalog:",
-    "@statewalker/webrun-files-node": "catalog:"
+    "@statewalker/webrun-files-node": "catalog:",
+    "@statewalker/webrun-biscuit": "catalog:"
   },
   "engines": {
     "node": ">=22.13"
