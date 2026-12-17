@@ -1,5 +1,24 @@
 # @statewalker/ai-sessions
 
+## 0.4.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-access crosses a breaking line
+  - @statewalker/ai-environment crosses a breaking line
+  - @statewalker/ai-memory crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies [edcde1e]
+- Updated dependencies [edcde1e]
+  - @statewalker/ai-memory@0.3.0
+  - @statewalker/ai-access@0.3.0
+  - @statewalker/ai-environment@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes
