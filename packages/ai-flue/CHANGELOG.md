@@ -1,5 +1,20 @@
 # @statewalker/ai-flue
 
+## 0.3.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-environment crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies [1ac72fd]
+  - @statewalker/ai-sessions@0.3.0
+  - @statewalker/ai-environment@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

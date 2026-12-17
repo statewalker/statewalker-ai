@@ -1,5 +1,33 @@
 # @statewalker/ai-host-do
 
+## 0.4.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-environment crosses a breaking line
+  - @statewalker/ai-flue crosses a breaking line
+
+### Patch Changes
+
+- 1ac72fd: Depends on `@statewalker/webrun-files-composite` ^0.13.0, whose `overlay` and `cow` use OCI whiteouts (statewalker/statewalker-root#815).
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [1ac72fd]
+- Updated dependencies [1ac72fd]
+  - @statewalker/ai-flue@0.3.0
+  - @statewalker/ai-openai-compat@0.3.0
+  - @statewalker/ai-sessions@0.3.0
+  - @statewalker/ai-uhp-client@0.3.0
+  - @statewalker/ai-uhp@0.3.0
+  - @statewalker/ai-memory@0.2.1
+  - @statewalker/ai-definitions@0.3.1
+  - @statewalker/ai-environment@0.3.0
+
 ## 0.3.0
 
 ### Minor Changes

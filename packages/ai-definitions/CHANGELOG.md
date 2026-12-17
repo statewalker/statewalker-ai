@@ -1,5 +1,11 @@
 # @statewalker/ai-definitions
 
+## 0.3.1
+
+### Patch Changes
+
+- 1ac72fd: Depends on `@statewalker/webrun-files-composite` ^0.13.0, whose `overlay` and `cow` use OCI whiteouts (statewalker/statewalker-root#815).
+
 ## 0.3.0
 
 ### Minor Changes
