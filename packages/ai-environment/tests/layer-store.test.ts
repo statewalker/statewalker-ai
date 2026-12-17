@@ -417,6 +417,15 @@ describe("the deployment's gc", () => {
     expect(() => gitOf(root, "workspaces/alpha.git")("fsck", "--strict")).toThrow();
   });
 
+  it("changes nothing in a dry run, not even the roots", async () => {
+    const { deployment, workspace, runtime } = await deploymentWithWorkspace();
+    await gcDeployment({ deployment, workspaces: [workspace], pruneExpireMs: 0 });
+    const pin = `${BORROWED_REF_PREFIX}${runtime.commit}`;
+    const result = await gcDeployment({ deployment, workspaces: [], dryRun: true });
+    expect(result.borrowed).toEqual([]);
+    expect((await deployment.history.refs.resolve(pin))?.objectId).toBe(runtime.commit);
+  });
+
   it("drops the roots of a workspace that no longer borrows, and keeps git's grace period by default", async () => {
     const { deployment, workspace, runtime } = await deploymentWithWorkspace();
     await gcDeployment({ deployment, workspaces: [workspace], pruneExpireMs: 0 });

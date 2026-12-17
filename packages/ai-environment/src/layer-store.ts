@@ -471,6 +471,9 @@ export async function gcDeployment(options: GcDeploymentOptions): Promise<GcDepl
     for (const id of walked.stopped) borrowed.add(id);
     for (const id of walked.missing) missing.add(id);
   }
+  const report = { borrowed: [...borrowed].sort(), missing: [...missing].sort() };
+  // A dry run changes nothing: not even the roots (git's gc reports what it would remove).
+  if (gcOptions.dryRun) return { ...(await gc({ ...gcOptions, ...deployment })), ...report };
   const refs = deployment.history.refs;
   for await (const entry of refs.list(BORROWED_REF_PREFIX)) {
     const id = entry.name.slice(BORROWED_REF_PREFIX.length);
@@ -481,5 +484,5 @@ export async function gcDeployment(options: GcDeploymentOptions): Promise<GcDepl
   // The repack replaced the store's packs: each borrower reads its alternates again, as git
   // rescans packs on a miss (a handle opened elsewhere does so with `refreshAlternates`).
   for (const workspace of workspaces) await refreshAlternates(workspace);
-  return { ...result, borrowed: [...borrowed].sort(), missing: [...missing].sort() };
+  return { ...result, ...report };
 }
