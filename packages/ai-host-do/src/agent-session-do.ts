@@ -84,7 +84,7 @@ import {
   runDatabaseAction,
   runStoredDatabaseCall,
 } from "./db-tools.js";
-import { agentOf, blockSizeOf, type Env, userOf } from "./env.js";
+import { agentOf, blockSizeOf, type Env, userOf, workspaceOf } from "./env.js";
 import { refusal, SessionLimits, type WarningView, warningView } from "./limits-host.js";
 import { MEMORY_TOOL, memoryHost, memoryTool, runStoredMemoryCall } from "./memory-tool.js";
 import { bundleNodeScript, runNodeScript } from "./node-runner.js";
@@ -158,7 +158,7 @@ async function runChild(
 
 /** The database gate as a holder of `capability` reaches it, in its own project. */
 function databaseHost(env: Env, config: AgentSessionConfig, capability: string): DatabaseHost {
-  const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+  const workspace = workspaceOf(env, config.workspace);
   return {
     call: (req) => workspace.databaseCall(capability, req),
     manage: (req) => workspace.manageDatabase(capability, req),
@@ -315,7 +315,7 @@ export class AgentSession extends DurableObject<Env> {
     emit?: (item: ItemInput) => void,
   ) {
     const env = this.env;
-    const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(env, config.workspace);
     const within = (name: string) => !config.tools || config.tools.includes(name);
     // `agent.start` only for an agent whose definition lists sub-agents the user may use.
     const delegates = (config.run?.agents ?? []).length > 0;
@@ -510,7 +510,7 @@ export class AgentSession extends DurableObject<Env> {
       emit?: (item: ItemInput) => void,
       onApproval?: OnApproval,
     ): ModelPort => {
-      const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+      const workspace = workspaceOf(env, config.workspace);
       return {
         request: async (call) => {
           try {
@@ -597,7 +597,7 @@ export class AgentSession extends DurableObject<Env> {
           this.ctx.waitUntil(running.catch(() => {}));
           return running;
         }
-        const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+        const workspace = workspaceOf(env, config.workspace);
         // `node`, `python` and the deployment's programs in the `bash` tool (#142).
         const code = this.#codePort(config, turn, onApproval, emit);
         // The session's tool set now: exactly what its MCP endpoint lists (#129).
@@ -716,7 +716,7 @@ export class AgentSession extends DurableObject<Env> {
         }
         if (call.method === "db")
           return runStoredDatabaseCall(databaseHost(env, config, config.capability), call);
-        const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+        const workspace = workspaceOf(env, config.workspace);
         if (call.method === "tool") {
           // An approved tool call runs again at the workspace, re-checked against the current set.
           try {
@@ -763,10 +763,7 @@ export class AgentSession extends DurableObject<Env> {
       cancelApprovals: (config, ids) => userOf(env, config.user).cancelApprovals(config.id, ids),
       // A rewind's revert of files, at the gate (#191).
       revertFiles: (config, scope) =>
-        env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace)).revertFiles(
-          config.capability,
-          scope,
-        ),
+        workspaceOf(env, config.workspace).revertFiles(config.capability, scope),
       // An answer here continues the parent's turn waiting on it through agent.start (#88).
       subAgentAnswered: (config, approval, decision) =>
         agentOf(env, String(config.parent)).subAgentAnswered(approval, decision),
@@ -780,7 +777,7 @@ export class AgentSession extends DurableObject<Env> {
       // An unattended session's turn ended: a trigger's fire acks its tasks (#207).
       onTurnEnded: async (config, turn) => {
         if (!config.unattended) return;
-        const told = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace))
+        const told = workspaceOf(env, config.workspace)
           .triggerTurnEnded(config.capability, {
             id: turn.id,
             status: turn.status,
@@ -960,10 +957,11 @@ export class AgentSession extends DurableObject<Env> {
     const approval = await approvalId(config.id, "limit", call.path);
     if (level === "session") this.#limits.ledger.raise(key, increment);
     else if (level === "member")
-      await this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace)).raiseLimit(
-        config.capability,
-        { approval, key, increment },
-      );
+      await workspaceOf(this.env, config.workspace).raiseLimit(config.capability, {
+        approval,
+        key,
+        increment,
+      });
     else if (level === "user")
       await userOf(this.env, config.user).raiseLimit(config.id, { approval, key, increment });
     else throw new Error(`EACCES: a ${String(level)} limit is never raised by an approval`);
@@ -995,7 +993,7 @@ export class AgentSession extends DurableObject<Env> {
       warn(response.warnings);
       return response;
     }
-    const workspace = this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(this.env, config.workspace);
     const estimate = await workspace.modelEstimate(config.capability, call);
     const meta = this.#limits.meta(config, turn);
     let reserved: string | undefined;
@@ -1134,7 +1132,7 @@ export class AgentSession extends DurableObject<Env> {
       ...(run.env ? { env: run.env } : {}),
     };
     const env = this.env;
-    const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(env, config.workspace);
     // The run's own file changes are decided by the mode as it goes: one the mode asks about is
     // refused (a running program cannot wait for an approval).
     const files = filesOverRpc(
@@ -1237,7 +1235,7 @@ export class AgentSession extends DurableObject<Env> {
     readonly asked?: ApprovalRequest;
   } {
     let asked: ApprovalRequest | undefined;
-    const workspace = this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(this.env, config.workspace);
     const scopes = this.#limits.scopes(config);
     return {
       get asked() {
@@ -1443,7 +1441,7 @@ export class AgentSession extends DurableObject<Env> {
     } catch (e) {
       throw refusal(e);
     }
-    const workspace = this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(this.env, config.workspace);
     const crossed = await workspace.chargeUsage(config.capability, {
       meter,
       amount,
@@ -1764,7 +1762,7 @@ export class AgentSession extends DurableObject<Env> {
     turn?: string,
     emit?: (item: ItemInput) => void,
   ): RemotePort {
-    const workspace = this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(this.env, config.workspace);
     return {
       call: async (call: UhpCall) => {
         const scopes = this.#limits.scopes(config);
@@ -1831,7 +1829,7 @@ export class AgentSession extends DurableObject<Env> {
   }) {
     const config = this.#core.config();
     if (!config) throw new Error("ENOENT: no such agent session");
-    const workspace = this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(this.env, config.workspace);
     const capability = await workspace.forTool(config.capability, {
       plugin: String(call.plugin),
       tool: String(call.tool),

@@ -10,6 +10,7 @@ import {
 import type { SqlLike, Telemetry } from "@statewalker/ai-environment";
 import type { AgentSession } from "./agent-session-do.js";
 import type { Database } from "./database-do.js";
+import { embeddingHost } from "./embedding-host.js";
 import type { Issuer } from "./issuer-do.js";
 import type { Profiles } from "./profiles-do.js";
 import { telemetryOf } from "./telemetry-host.js";
@@ -36,6 +37,18 @@ export interface Env {
   AGENT: DurableObjectNamespace<AgentSession>;
   /** One DO per database, `<workspace>/<project>/<database>`, reached only from its Workspace DO. */
   DATABASE: DurableObjectNamespace<Database>;
+  /**
+   * The prefix of the six Durable Object bindings' names (statewalker/statewalker-root#936), so they
+   * can sit beside another application's: with `AI_`, the classes are bound as AI_ISSUER,
+   * AI_WORKSPACE, AI_USER, AI_PROFILES, AI_AGENT and AI_DATABASE. Unset: no prefix.
+   */
+  BINDING_PREFIX?: string;
+  /**
+   * The path every route of the harness is served under (statewalker/statewalker-root#936), such as
+   * `/ai`: `/ai/v1/sessions` is the session API's `/v1/sessions`, and nothing is served outside it.
+   * Unset: the root.
+   */
+  ROUTE_PREFIX?: string;
   /** The workspaces this deployment serves, comma-separated; the first is the default. */
   WORKSPACES?: string;
   /**
@@ -259,22 +272,68 @@ export const workspacesOf = (env: Env): string[] =>
 
 export const defaultWorkspace = (env: Env): string => workspacesOf(env)[0] ?? "default";
 
-export const issuerOf = (env: Env) => env.ISSUER.get(env.ISSUER.idFromName("issuer"));
+type Bound = "ISSUER" | "WORKSPACE" | "USER" | "PROFILES" | "AGENT" | "DATABASE";
 
-export const workspaceOf = (env: Env, name: string) =>
-  env.WORKSPACE.get(env.WORKSPACE.idFromName(name));
+/** A Durable Object binding by its name, under BINDING_PREFIX. */
+function bound<K extends Bound>(env: Env, name: K): Env[K] {
+  const ns = (env as unknown as Record<string, Env[K] | undefined>)[
+    `${env.BINDING_PREFIX ?? ""}${name}`
+  ];
+  if (!ns) throw codedError("EIO", `the ${env.BINDING_PREFIX ?? ""}${name} binding is missing`);
+  return ns;
+}
 
-export const userOf = (env: Env, user: string) => env.USER.get(env.USER.idFromName(user));
+export const issuerOf = (env: Env) => {
+  const ns = bound(env, "ISSUER");
+  return ns.get(ns.idFromName("issuer"));
+};
+
+export const workspaceOf = (env: Env, name: string) => {
+  const ns = bound(env, "WORKSPACE");
+  return ns.get(ns.idFromName(name));
+};
+
+export const userOf = (env: Env, user: string) => {
+  const ns = bound(env, "USER");
+  return ns.get(ns.idFromName(user));
+};
 
 /** The deployment's one profiles file system. */
-export const profilesOf = (env: Env) => env.PROFILES.get(env.PROFILES.idFromName("profiles"));
+export const profilesOf = (env: Env) => {
+  const ns = bound(env, "PROFILES");
+  return ns.get(ns.idFromName("profiles"));
+};
 
-export const agentOf = (env: Env, id: string) => env.AGENT.get(env.AGENT.idFromName(id));
+export const agentOf = (env: Env, id: string) => {
+  const ns = bound(env, "AGENT");
+  return ns.get(ns.idFromName(id));
+};
+
+/** One database's DO, `<workspace>/<project>/<database>`. */
+export const databaseDoOf = (env: Env, name: string) => {
+  const ns = bound(env, "DATABASE");
+  return ns.get(ns.idFromName(name));
+};
 
 const issuerKeys = new WeakMap<Env, Promise<Uint8Array>>();
 
-/** The claims of a valid access token for a workspace this deployment serves; EAUTH otherwise. */
-export function verifyToken(env: Env, token: string) {
+/**
+ * The claims of a valid access token for a workspace this deployment serves; EAUTH otherwise. With
+ * an embedding host that identifies callers, its own tokens (statewalker/statewalker-root#936):
+ * the host vouches for the user and the workspace.
+ */
+export async function verifyToken(
+  env: Env,
+  token: string,
+): Promise<{ user: string; workspace: string; issuer: string; expires: number }> {
+  const host = embeddingHost();
+  if (host?.identify) {
+    const caller = await host.identify(token, env);
+    if (!caller?.user || !caller.workspace) throw codedError("EAUTH", "invalid access token");
+    const expires = caller.expires ?? Number.MAX_SAFE_INTEGER;
+    if (expires <= Date.now()) throw codedError("EAUTH", "access token expired");
+    return { user: caller.user, workspace: caller.workspace, issuer: "host", expires };
+  }
   let key = issuerKeys.get(env);
   if (!key) {
     key = issuerOf(env)

@@ -42,3 +42,44 @@ the provider's host:
 
 The harness is reached by clients through the session API of a running deployment, not through
 these packages; they are the deployment's parts.
+
+### Inside another application's Worker
+
+An application can run the harness inside its own deployment (statewalker/statewalker-root#936).
+It binds the six classes under a prefix of its choosing (`BINDING_PREFIX`), serves the harness's
+routes under a path (`ROUTE_PREFIX`), and installs an **embedding host** in its Worker's module
+scope. Through the host, the application supplies what a standalone deployment would read from its
+Issuer, its vars and its store:
+
+- the caller, identified by the application's own tokens;
+- a workspace's files, already narrowed by the application's rules (the harness's gate still
+  applies its ignore rules on top);
+- a project's members and their roles;
+- the model configuration and the provider keys, at deployment level, each key bound to its
+  plugins and hosts.
+
+Every part of the host is optional. Whatever the host leaves out, the deployment's own
+configuration supplies.
+
+```ts
+// src/worker.ts of the application
+import { installEmbeddingHost, worker as harness } from "@statewalker/ai-host-do";
+export { AgentSession, Database, Issuer, Profiles, User, Workspace } from "@statewalker/ai-host-do";
+
+installEmbeddingHost({
+  identify: async (token, env) => myRuntime(env).verify(token), // { user, workspace, expires? }
+  files: async (workspace, env) => myRuntime(env).filesForAgents(workspace),
+  members: async (workspace, project, env) => myRuntime(env).members(workspace, project),
+  models: async (workspace, env) => myRuntime(env).modelSettings(workspace),
+  secrets: async (workspace, env) => ({
+    MODEL_KEY: { value: await myRuntime(env).vault("MODEL_KEY"), plugins: ["model-gateway"], hosts: ["api.anthropic.com"] },
+  }),
+});
+
+export default {
+  fetch: (request: Request, env: unknown) =>
+    new URL(request.url).pathname.startsWith("/ai/") ? harness.fetch(request, env as never) : myRoutes(request, env),
+};
+// wrangler.jsonc: AI_ISSUER, AI_WORKSPACE, AI_USER, AI_PROFILES, AI_AGENT, AI_DATABASE bound to
+// the six classes; vars BINDING_PREFIX = "AI_", ROUTE_PREFIX = "/ai".
+```

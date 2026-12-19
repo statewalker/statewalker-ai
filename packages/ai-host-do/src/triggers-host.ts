@@ -110,6 +110,8 @@ export interface StartFire {
 export interface TriggersHostOptions {
   sql: SqlLike;
   workspace: string;
+  /** The deployment's ROUTE_PREFIX, before a webhook's `/v1/hooks/<id>` (statewalker/statewalker-root#936). */
+  routePrefix?: string;
   now(): number;
   tasks: TasksHost;
   settings: TriggerSettings;
@@ -275,7 +277,9 @@ export class TriggersHost {
       ...(row.next_fire !== null && row.enabled && !row.suspended
         ? { next_fire: Number(row.next_fire) }
         : {}),
-      ...(row.kind === "webhook" ? { hook_path: `/v1/hooks/${row.id}` } : {}),
+      ...(row.kind === "webhook"
+        ? { hook_path: `${this.#o.routePrefix ?? ""}/v1/hooks/${row.id}` }
+        : {}),
       created: Number(row.created),
       updated: Number(row.updated),
     };
