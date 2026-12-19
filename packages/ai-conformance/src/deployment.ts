@@ -50,6 +50,13 @@ function runtimeOf(name: string | undefined): Runtime {
 export const RUNTIME: Runtime = runtimeOf(process.env.CONFORMANCE_RUNTIME);
 
 /**
+ * Whether the run is under Bun (`test:bun`): RUNTIME is "node", with Bun's realm. The runner
+ * installs no Wasmer engine there yet (WASIX runs lose the session's mounts on Bun:
+ * statewalker/statewalker-ai#130), so POSIX programs answer ENOSYS as elsewhere.
+ */
+export const ON_BUN = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
+
+/**
  * What the run's runtime offers that not every runtime does, as the spec declares it; a scenario
  * that needs one runs only where it is offered (`it.runIf(CAN.localFiles)`).
  */
@@ -70,8 +77,11 @@ export const CAN = {
    * POSIX programs answer ENOSYS.
    */
   python: RUNTIME === "node" || RUNTIME === "browser",
-  /** WASIX programs on a Wasmer engine, live over the session's files: CellB in a browser and on Node. */
-  posix: RUNTIME === "node" || RUNTIME === "browser",
+  /**
+   * WASIX programs on a Wasmer engine, live over the session's files: CellB in a browser and on
+   * Node (not yet on Bun, `ON_BUN`).
+   */
+  posix: (RUNTIME === "node" && !ON_BUN) || RUNTIME === "browser",
   /**
    * Deployments run by a runtime process of its own on a local port (CellD, workerd), started by
    * the runner's process-deployment.ts.
@@ -148,10 +158,14 @@ export const PYODIDE_DIR = `${dirname(createRequire(import.meta.url).resolve("py
 if (RUNTIME === "node")
   installCodeEngines({
     pyodide: pyodideEngine(pyodideNodeHost({ indexDir: PYODIDE_DIR }), PYODIDE_LIMITS),
-    wasmer: wasmerEngine({
-      sdkDist: dirname(fileURLToPath(import.meta.resolve("@wasmer/sdk"))),
-      cache: mkdirSync(WASMER_CACHE, { recursive: true }) ?? WASMER_CACHE,
-    }),
+    ...(ON_BUN
+      ? {}
+      : {
+          wasmer: wasmerEngine({
+            sdkDist: dirname(fileURLToPath(import.meta.resolve("@wasmer/sdk"))),
+            cache: mkdirSync(WASMER_CACHE, { recursive: true }) ?? WASMER_CACHE,
+          }),
+        }),
   });
 
 /** Starts the Worker project on CellB Node, in this process. */
