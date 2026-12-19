@@ -55,6 +55,34 @@ jobs:
           pnpm --filter @statewalker/ai-workbench run build
           pnpm --filter @statewalker/ai-workbench run test:page
 
+  # The conformance suite on CellB on Bun (statewalker/statewalker-root#938): the same run as CellB
+  # Node in `ci`, with vitest and the deployments in Bun's realm (`bun --bun`).
+  bun:
+    runs-on: ubuntu-latest
+    # A scenario that hangs ends the job, not GitHub's 6-hour limit.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Conformance on CellB on Bun
+        run: pnpm --filter @statewalker/ai-conformance run test:bun
+
   # The conformance suite on CellD: each deployment is the Worker bundled by wrangler and run by
   # `celld dev` in celld's pinned Docker image (CELLD_IMAGE in
   # packages/ai-conformance/src/process-deployment.ts), on the host network.

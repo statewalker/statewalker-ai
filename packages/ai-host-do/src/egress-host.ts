@@ -22,10 +22,13 @@ import {
   type Resolver,
 } from "@statewalker/ai-environment";
 
-/** Whether this runtime is CellB on Node (a Node realm hosting the deployment). */
+/**
+ * Whether this runtime is CellB on Node or on Bun (a Node-compatible realm hosting the deployment,
+ * with node:https and node:dns; statewalker/statewalker-root#938).
+ */
 export function onNode(): boolean {
   const ua = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? "";
-  return /^Node\.js\//.test(ua);
+  return /^(Node\.js|Bun)\//.test(ua);
 }
 
 /** The runtime's resolver: `node:dns` where it answers, else DNS-over-HTTPS. */

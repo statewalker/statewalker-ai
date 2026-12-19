@@ -35,6 +35,28 @@ installLocalEngine(engine);
 await engine.download("SmolLM2-360M-Instruct-q4f16_1-MLC", (p) => console.log(p.text)); // the user's action
 ```
 
+### The scripted model, for tests
+
+`scriptedModel()` is a model whose replies follow commands in the last user message, answered in
+process with no network and no key, on Node, Bun, workerd and in a page (statewalker/statewalker-root#938).
+`CALL <tool> <json args>` answers that tool call, and the next request (carrying its result)
+answers `RESULT: <result>`; `FAIL` refuses; `HOLD <name>` waits until the test calls
+`release(name)`; `BIG` reports a context of 140000 tokens; anything else answers `OK`. It also
+answers the harness's summarizer and risk classifier, and `fail(model, status)` makes a model
+answer an HTTP error so a test can watch the fallbacks. It is a local engine, so it serves the
+`local` provider's models:
+
+```ts
+import { installLocalEngine } from "@statewalker/ai-environment/local-models";
+import { scriptedModel } from "@statewalker/ai-environment/scripted-model";
+
+const model = scriptedModel();
+installLocalEngine(model); // or new ModelGateway({ ..., local: model })
+// with a `local` provider and a model `local/scripted` in the deployment's model configuration:
+// the user's message "CALL read {\"path\":\"/a.txt\"}" makes the model call `read`
+console.log(model.requests.map((r) => r.lastUserText));
+```
+
 ### Layers prepared on demand
 
 A **layer** is the read-only files of one preparation step, such as `npm ci` from a lockfile

@@ -19,7 +19,8 @@
     "./webllm": "./src/webllm.ts",
     "./code-engines": "./src/code-engines.ts",
     "./pyodide": "./src/pyodide.ts",
-    "./wasmer": "./src/wasmer.ts"
+    "./wasmer": "./src/wasmer.ts",
+    "./scripted-model": "./src/scripted-model.ts"
   },
   "files": [
     "dist",
@@ -58,6 +59,11 @@
         "types": "./dist/wasmer.d.ts",
         "import": "./dist/wasmer.js",
         "default": "./dist/wasmer.js"
+      },
+      "./scripted-model": {
+        "types": "./dist/scripted-model.d.ts",
+        "import": "./dist/scripted-model.js",
+        "default": "./dist/scripted-model.js"
       }
     }
   },

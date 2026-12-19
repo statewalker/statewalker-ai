@@ -8,6 +8,7 @@ export default defineConfig({
     "src/code-engines.ts",
     "src/pyodide.ts",
     "src/wasmer.ts",
+    "src/scripted-model.ts",
   ],
   unbundle: true,
   format: ["esm"],

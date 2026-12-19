@@ -217,13 +217,14 @@ async function modelSpan(
 }
 
 /**
- * Whether this runtime's Worker Loader runs approved bundles only (#94): CellB on Node, where a
- * loaded isolate is a thread of the host's own process. Its user agent is Node's; workerd's,
- * Deno's (CellD) and browsers' are their own.
+ * Whether this runtime's Worker Loader runs approved bundles only (#94): CellB on Node or on Bun
+ * (statewalker/statewalker-root#938), where a loaded isolate is a thread of the host's own
+ * process. Their user agents are Node's and Bun's; workerd's, Deno's (CellD) and browsers' are
+ * their own.
  */
 function isolatesApprovedOnly(): boolean {
   const ua = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? "";
-  return /^Node\.js\//.test(ua);
+  return /^(Node\.js|Bun)\//.test(ua);
 }
 
 /** How long an engine instance waits for its session's next run before it is closed. */
