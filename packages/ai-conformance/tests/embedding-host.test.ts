@@ -8,12 +8,20 @@ import {
   type Deployment,
   type FakeModel,
   fakeModel,
+  RUNTIME,
   restClient,
+  restFiles,
   type SessionClient,
   startDeployment,
 } from "../src/index.js";
 
 const APP = new URL("../fixtures/embedded-host/", import.meta.url);
+/**
+ * The fixture's storage is module memory, which its routes and its Workspace DO share only where
+ * the Worker and its Durable Objects run in one realm (CellB, workerd); on CellD each DO runs in a
+ * cell of its own, so the application's own view of it is checked there through the harness alone.
+ */
+const ONE_REALM = RUNTIME !== "celld";
 
 let model: FakeModel;
 let app: Deployment;
@@ -81,8 +89,16 @@ describe("the harness in an embedding host", () => {
     expect(secret?.output).not.toContain("HIDDEN-DATA");
     const wrote = await run("write", { path: "/proj/notes.md", content: "from the agent\n" });
     expect(wrote).not.toMatchObject({ isError: true });
-    expect(await hostFile("/proj/notes.md")).toEqual({ exists: true, text: "from the agent\n" });
-    expect((await hostFile("/proj/hidden/key.txt")).text).toBe("HIDDEN-DATA\n");
+    // The member's own file view (the Workspace DO's, over the host's files) has it too.
+    const files = restFiles(harness, "host:ann");
+    let text = "";
+    for await (const c of files.read("/proj/notes.md")) text += new TextDecoder().decode(c);
+    expect(text).toBe("from the agent\n");
+    expect(await files.exists("/proj/hidden/key.txt")).toBe(false);
+    if (ONE_REALM) {
+      expect(await hostFile("/proj/notes.md")).toEqual({ exists: true, text: "from the agent\n" });
+      expect((await hostFile("/proj/hidden/key.txt")).text).toBe("HIDDEN-DATA\n");
+    }
   });
 
   it("takes the host's members: a reader's agent may read but not write", async () => {
@@ -95,7 +111,7 @@ describe("the harness in an embedding host", () => {
     const refused = await run("write", { path: "/proj/bob.md", content: "x" });
     expect(refused).toMatchObject({ isError: true });
     expect(refused?.output).toMatch(/EACCES|EROFS|read-only|not allowed/i);
-    expect((await hostFile("/proj/bob.md")).exists).toBe(false);
+    expect(await restFiles(harness, "host:ann").exists("/proj/bob.md")).toBe(false);
     // A user the host does not list is no member.
     await expect(restClient(harness, "host:eve").startSession({ project: "proj" })).rejects.toThrow(
       /EACCES|ENOENT/,
