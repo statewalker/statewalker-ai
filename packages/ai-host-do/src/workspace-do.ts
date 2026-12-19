@@ -3321,20 +3321,18 @@ export class Workspace extends DurableObject<Env> {
 
   /**
    * The deployment's secrets: an embedding host's for this workspace (statewalker/statewalker-root#936),
-   * and the ones DEPLOYMENT_SECRETS declares.
+   * and the ones DEPLOYMENT_SECRETS declares. A browser deployment declares none, whatever it was
+   * given; an embedding host in the page still gives its own (they are the page's, not a
+   * deployment key shipped to it).
    */
   async #deploymentSecrets() {
-    // A browser deployment has none, whatever it was given.
-    if (this.#browser) return deploymentSecrets(undefined, {});
-    return hostSecrets(
-      embeddingHost(),
-      this.#name,
-      this.env,
-      deploymentSecrets(
-        this.env.DEPLOYMENT_SECRETS,
-        this.env as unknown as Record<string, unknown>,
-      ),
-    );
+    const declared = this.#browser
+      ? deploymentSecrets(undefined, {})
+      : deploymentSecrets(
+          this.env.DEPLOYMENT_SECRETS,
+          this.env as unknown as Record<string, unknown>,
+        );
+    return hostSecrets(embeddingHost(), this.#name, this.env, declared);
   }
 
   /**
