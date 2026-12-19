@@ -42,7 +42,11 @@ function runtimeOf(name: string | undefined): Runtime {
   return name as Runtime;
 }
 
-/** The runtime deployments start on: `CONFORMANCE_RUNTIME`, "node" (default), "browser", "celld" or "workerd". */
+/**
+ * The runtime deployments start on: `CONFORMANCE_RUNTIME`, "node" (default), "browser", "celld" or
+ * "workerd". "node" is CellB in this process, which is Bun's when the suite runs under Bun
+ * (`test:bun`, statewalker/statewalker-root#938): every "node" capability holds there too.
+ */
 export const RUNTIME: Runtime = runtimeOf(process.env.CONFORMANCE_RUNTIME);
 
 /**

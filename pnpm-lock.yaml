@@ -271,6 +271,9 @@ importers:
 
   packages/ai-conformance:
     devDependencies:
+      '@earendil-works/pi-ai':
+        specifier: ~1.4.0
+        version: 1.4.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(bufferutil@4.2.0)(undici@7.30.2)(ws@8.23.0(bufferutil@4.2.0))(zod@4.6.7)
       '@statewalker/ai-environment':
         specifier: workspace:^
         version: link:../ai-environment

@@ -13,10 +13,12 @@
     "test:nightly": "vitest run --config vitest.nightly.config.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p browser",
     "test:browser": "CONFORMANCE_RUNTIME=browser vitest run",
+    "test:bun": "bun --bun x vitest run",
     "test:celld": "CONFORMANCE_RUNTIME=celld vitest run",
     "test:workerd": "CONFORMANCE_RUNTIME=workerd vitest run"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "catalog:",
     "@statewalker/ai-sessions": "workspace:^",
     "@statewalker/shared-tasks": "catalog:",
     "@statewalker/cellb": "catalog:",
