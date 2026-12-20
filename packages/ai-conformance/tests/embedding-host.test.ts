@@ -60,6 +60,8 @@ describe("the harness in an embedding host", () => {
     expect(sent.at(-1)?.lastUserText).toBe("hello");
     expect(sent.at(-1)?.model).toBe("default");
     expect(sent.at(-1)?.authorization).toBe("Bearer host-model-key-7c1d");
+    // The host's instructions for this caller and project reach the model's system prompt.
+    expect(sent.at(-1)?.system).toContain("HOST-RULE for ann in proj");
   });
 
   it("refuses a token the host does not vouch for, and the Issuer's way in is closed", async () => {

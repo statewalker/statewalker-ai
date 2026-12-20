@@ -103,6 +103,9 @@ hooks before a turn's first tool call (statewalker/statewalker-root#937):
   harness's own approvals). An unattended session's `ask` is refused too.
 - `beforeTools(turn, env)` runs once before a turn's first tool call, and not at all on a turn
   without one. A hook that throws refuses that call with its message.
+- `instructions(session, env)` gives text the model gets after the agent's own instructions,
+  asked at every turn (so it may change between turns). Nothing adds nothing; a throw fails the
+  turn with its message.
 
 ```ts
 installEmbeddingHost({
@@ -116,5 +119,6 @@ installEmbeddingHost({
   ],
   gate: async (call, env) => myRuntime(env).rule(call.user, call.tool), // { decision: "allow" | "deny" | "ask", reason }
   beforeTools: async (turn, env) => myRuntime(env).beforeRun(turn),
+  instructions: async (session, env) => myRuntime(env).rulesFor(session.user, session.project),
 });
 ```
