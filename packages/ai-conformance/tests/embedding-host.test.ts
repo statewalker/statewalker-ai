@@ -5,6 +5,7 @@
 // DEPLOYMENT_SECRETS is involved.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  CAN,
   type Deployment,
   type FakeModel,
   fakeModel,
@@ -133,5 +134,118 @@ describe("the harness in an embedding host", () => {
       headers: { authorization: "Bearer host:ann" },
     });
     expect(inside.status).toBe(200);
+  });
+});
+
+/** What the fixture's host saw of a session, as its `host_log` tool tells it. */
+interface Seen {
+  calls: { tool: string; user: string; project: string; turn: boolean; signal: boolean }[];
+  charges: number;
+  hooks: Record<string, number>;
+  aborted: boolean;
+  modes: string[];
+}
+
+describe("an embedding host's tools, rules and hooks", () => {
+  const results = (turn: Turn) => turn.items.filter((i) => i.kind === "tool_result");
+  const seenIn = async (client: SessionClient, session: string): Promise<Seen> => {
+    const turn = await client.sendMessage(session, { content: call("host_log", {}) });
+    return JSON.parse(String(toolResult(turn)?.output)) as Seen;
+  };
+
+  it("offers the host's tools and calls them with the caller, the turn and a signal", async () => {
+    const ann = restClient(harness, "host:ann");
+    const session = await ann.startSession({ project: "proj" });
+    const turn = await ann.sendMessage(session.id, { content: call("host_echo", { text: "hi" }) });
+    expect(turn.status).toBe("completed");
+    expect(toolResult(turn)).toMatchObject({ isError: false, output: "echo hi for ann in proj" });
+    const seen = await seenIn(ann, session.id);
+    expect(seen.calls).toEqual([
+      { tool: "host_echo", user: "ann", project: "proj", turn: true, signal: true },
+    ]);
+    // The session's MCP endpoint lists them as the model is offered them.
+    const listed = (await ann.mcp(session.id, { jsonrpc: "2.0", id: 1, method: "tools/list" })) as {
+      result: { tools: { name: string }[] };
+    };
+    expect(listed.result.tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(["host_echo", "host_charge", "host_log"]),
+    );
+  });
+
+  it("aborts a host tool's signal when its turn is stopped", async () => {
+    const ann = restClient(harness, "host:ann");
+    const session = await ann.startSession({ project: "proj" });
+    const running = await ann.postMessage(session.id, { content: call("host_wait", {}) });
+    for (let i = 0; i < 200; i++) {
+      const { items } = await ann.listItems(session.id);
+      if (items.some((x) => x.kind === "tool_call" && x.name === "host_wait")) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    await ann.cancelTurn(running.turn_id);
+    let seen = await seenIn(ann, session.id);
+    for (let i = 0; i < 40 && !seen.aborted; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      seen = await seenIn(ann, session.id);
+    }
+    expect(seen.aborted).toBe(true);
+  });
+
+  it("returns the gate's refusal to the model and runs nothing; tells it the mode", async () => {
+    const ann = restClient(harness, "host:ann");
+    const session = await ann.startSession({ project: "proj" });
+    const turn = await ann.sendMessage(session.id, { content: call("host_secret", {}) });
+    expect(turn.status).toBe("completed");
+    expect(toolResult(turn)).toMatchObject({ isError: true });
+    expect(toolResult(turn)?.output).toContain("secrets stay with the host");
+    const seen = await seenIn(ann, session.id);
+    expect(seen.calls).toEqual([]);
+    expect(seen.modes[0]).toBe((await ann.me()).mode);
+    // A file tool the host asks about cannot wait on it: refused with the reason, nothing written.
+    const asked = await ann.sendMessage(session.id, {
+      content: call("write", { path: "/proj/ask-me.md", content: "x" }),
+    });
+    expect(asked.status).toBe("completed");
+    expect(toolResult(asked)?.output).toContain("the host asks about ask-me files");
+    expect(await restFiles(harness, "host:ann").exists("/proj/ask-me.md")).toBe(false);
+  });
+
+  it("runs the run hook once before a turn's first tool call, and not on a turn without one", async () => {
+    const ann = restClient(harness, "host:ann");
+    const session = await ann.startSession({ project: "proj" });
+    const batch = await ann.sendMessage(session.id, {
+      content: [call("host_echo", { text: "a" }), call("host_echo", { text: "b" })].join("\n"),
+    });
+    expect(results(batch)).toHaveLength(2);
+    const quiet = await ann.sendMessage(session.id, { content: "no tools here" });
+    expect(results(quiet)).toEqual([]);
+    const seen = await seenIn(ann, session.id);
+    expect(seen.hooks[batch.id]).toBe(1);
+    expect(seen.hooks[quiet.id]).toBeUndefined();
+  });
+
+  it("leaves a turn the gate asks about waiting; approving runs the stored call once", async () => {
+    const ann = restClient(harness, "host:ann");
+    const session = await ann.startSession({ project: "proj" });
+    const turn = await ann.sendMessage(session.id, {
+      content: call("host_charge", { amount: 5 }),
+    });
+    expect(turn.status).toBe("waiting");
+    const id = String(turn.stop_reason?.approval_ids?.[0]);
+    const { approvals } = await ann.listApprovals();
+    expect(approvals.find((a) => a.id === id)).toMatchObject({
+      reason: "a charge needs the user",
+    });
+    // The session's object is evicted and woken by the answer, where the runtime can (CellB Node).
+    if (CAN.restart) await app.restart?.();
+    const again = restClient(harness, "host:ann");
+    const { accepted } = await again.answerApproval(id, { decision: "allow", scope: "once" });
+    const answered = await again.waitTurn(accepted);
+    expect(results(answered).at(-1)).toMatchObject({
+      isError: false,
+      approval: id,
+      output: "charged 5 (1)",
+    });
+    expect(answered.status).toBe("completed");
+    expect((await seenIn(again, session.id)).charges).toBe(1);
   });
 });

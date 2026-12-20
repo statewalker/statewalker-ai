@@ -229,9 +229,10 @@ export interface FlueTurn {
   /**
    * Asked before every tool call (statewalker/statewalker-root#179): a refusal's text when a limit
    * on tool calls refuses it (the call is not run, the agent carries on with the refusal as its
-   * result), nothing to run it.
+   * result), nothing to run it. It gets the call's arguments, for an embedding host's rules on
+   * tool calls (statewalker/statewalker-root#937).
    */
-  admitTool?(name: string): Promise<string | undefined>;
+  admitTool?(name: string, args: Record<string, unknown>): Promise<string | undefined>;
   /**
    * Telemetry (statewalker/statewalker-root#182): every tool call is a span of the turn's trace
    * (memory-tool calls `memory.call`, others `tool.call`), carrying the tool's name, its
@@ -688,7 +689,7 @@ function admitted(tool: AgentTool, turn: FlueTurn): AgentTool {
   return {
     ...tool,
     async execute(id, params, signal, onUpdate) {
-      const refused = await turn.admitTool?.(tool.name);
+      const refused = await turn.admitTool?.(tool.name, (params ?? {}) as Record<string, unknown>);
       if (refused !== undefined) throw new Error(refused);
       return tool.execute(id, params, signal, onUpdate);
     },

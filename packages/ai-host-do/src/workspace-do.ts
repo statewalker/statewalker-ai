@@ -1455,22 +1455,30 @@ export class Workspace extends DurableObject<Env> {
    * the project, the user and the session; `recorded` while decisions become items (a classifier
    * mode, or one fallen back from).
    */
+  /**
+   * The name of the mode an agent session runs in now: its trigger's (fixed in its capability;
+   * one the deployment no longer knows is `dontAsk`), or its user session's.
+   */
+  #modeName(facts: AgentSessionFacts): string {
+    const state = this.#registry.userSession(facts.user);
+    // A triggered session runs in its trigger's mode, fixed in its capability (#207); one the
+    // deployment no longer knows asks nothing and denies what it would have asked.
+    return facts.mode !== undefined
+      ? isMode(facts.mode, this.#modes)
+        ? facts.mode
+        : "dontAsk"
+      : state && isMode(state.mode, this.#modes)
+        ? state.mode
+        : DEFAULT_MODE;
+  }
+
   async #modeState(facts: AgentSessionFacts, store: FilesApi) {
     const root = `/${facts.project}`;
     const state = this.#registry.userSession(facts.user);
     const fallen = this.#denials.fallenBack(facts.session);
     const effective = (m: ResolvedMode) =>
       m.classifier && fallen ? modeOf(DEFAULT_MODE, this.#modes) : m;
-    // A triggered session runs in its trigger's mode, fixed in its capability (#207); one the
-    // deployment no longer knows asks nothing and denies what it would have asked.
-    const name =
-      facts.mode !== undefined
-        ? isMode(facts.mode, this.#modes)
-          ? facts.mode
-          : "dontAsk"
-        : state && isMode(state.mode, this.#modes)
-          ? state.mode
-          : DEFAULT_MODE;
+    const name = this.#modeName(facts);
     const mode = effective(modeOf(name, this.#modes));
     const projectRules = parseRules(
       await tryReadText(store, `${root}/${DEFAULT_SYSTEM_FOLDER}/${PERMISSION_RULES_FILE}`),
@@ -2861,12 +2869,14 @@ export class Workspace extends DurableObject<Env> {
   async sessionTools(
     agentCapability: string,
     harness: readonly string[],
-  ): Promise<{ harness: string[]; tools: ToolDefinition[] }> {
+  ): Promise<{ harness: string[]; tools: ToolDefinition[]; mode: string }> {
     const facts = await this.#authority.agentSessionOf(agentCapability);
     const set = await this.#toolSet(facts, harness.map(String));
     return {
       harness: set.filter((t) => !t.definition).map((t) => t.name),
       tools: set.flatMap((t) => (t.definition ? [t.definition] : [])),
+      // The mode, as an embedding host's gate reads it (statewalker/statewalker-root#937).
+      mode: this.#modeName(facts),
     };
   }
 

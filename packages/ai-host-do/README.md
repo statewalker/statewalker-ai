@@ -87,3 +87,34 @@ export default {
 // wrangler.jsonc: AI_ISSUER, AI_WORKSPACE, AI_USER, AI_PROFILES, AI_AGENT, AI_DATABASE bound to
 // the six classes; vars BINDING_PREFIX = "AI_", ROUTE_PREFIX = "/ai".
 ```
+
+The host can also give the agent its own tools, decide every tool call by its own rules, and run
+hooks before a turn's first tool call (statewalker/statewalker-root#937):
+
+- `tools(session, env)` lists the host's tools for a session, asked at every turn. Each call runs
+  in the session's Durable Object and gets the caller (user, workspace, project, session, turn)
+  and a signal that aborts when the turn is stopped.
+- `gate(call, env)` answers each tool call before the harness's own checks, whoever's tool it is:
+  `allow` (or nothing) leaves it to the harness; `deny` refuses it, and the model reads the reason;
+  `ask` ends the turn waiting on the user's approval, like the harness's own approvals, and
+  approving runs the stored call once, even after the session's object was evicted. The call
+  carries the session's mode, which the host may follow. File and shell tools cannot wait on the
+  host's approval, so an `ask` refuses them with the reason (their changes still wait on the
+  harness's own approvals). An unattended session's `ask` is refused too.
+- `beforeTools(turn, env)` runs once before a turn's first tool call, and not at all on a turn
+  without one. A hook that throws refuses that call with its message.
+
+```ts
+installEmbeddingHost({
+  tools: async (session, env) => [
+    {
+      name: "app_search",
+      description: "Searches the application's records.",
+      parameters: { type: "object", properties: { q: { type: "string" } }, required: ["q"] },
+      execute: async ({ q }, call) => ({ output: await myRuntime(env).search(String(q), call.user, call.signal) }),
+    },
+  ],
+  gate: async (call, env) => myRuntime(env).rule(call.user, call.tool), // { decision: "allow" | "deny" | "ask", reason }
+  beforeTools: async (turn, env) => myRuntime(env).beforeRun(turn),
+});
+```
