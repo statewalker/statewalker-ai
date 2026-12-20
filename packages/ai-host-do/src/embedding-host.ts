@@ -102,9 +102,12 @@ export interface HostSession {
 
 /** What a host tool's call gets beside its arguments: who called, and when to stop. */
 export interface HostToolContext extends HostSession {
-  /** The turn the call belongs to (none for a call replayed after an approval). */
+  /** The turn the call belongs to (for a call replayed after an approval, the answer's turn). */
   turn?: string;
-  /** Aborted when the turn is: the tool stops what it does. */
+  /**
+   * Aborted when the turn is: the tool stops what it does. A call replayed after an approval gets
+   * a signal that is not aborted yet (statewalker/statewalker-ai#134).
+   */
   signal: AbortSignal;
 }
 

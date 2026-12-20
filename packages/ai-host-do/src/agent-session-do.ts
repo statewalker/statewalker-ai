@@ -686,6 +686,11 @@ export class AgentSession extends DurableObject<Env> {
             telemetry: telemetryOf(env, "agent"),
             toolAttributes: set.toolAttributes,
             admitTool: async (name, args) => {
+              const kind = set.toolAttributes(name)["tool.kind"] ?? "files";
+              // A turn waiting on an approval runs no further host tool of its batch (as plugin,
+              // memory and database tools don't): it ends at the pending call.
+              if (kind === "host" && waiting?.())
+                return "waiting on the user's approval: this call was not run";
               const hooked = await hooks();
               if (hooked !== undefined) return hooked;
               const gated = await gateCall(
@@ -695,7 +700,7 @@ export class AgentSession extends DurableObject<Env> {
                   turn,
                   tool: name,
                   args,
-                  kind: set.toolAttributes(name)["tool.kind"] ?? "files",
+                  kind,
                   mode: set.mode,
                 },
                 env,
@@ -990,6 +995,13 @@ export class AgentSession extends DurableObject<Env> {
         output: `EACCES: the tool '${call.path}' is not offered to this session any more`,
         isError: true,
       };
+    // The approved call counts against the limits on tool calls as a direct call does (#179):
+    // the gate asked before it was charged.
+    try {
+      await this.#charge(config, "tool_calls", 1, turn, { tool: call.path });
+    } catch (e) {
+      return { output: await this.#breach(config, e), isError: true };
+    }
     try {
       const args = JSON.parse(new TextDecoder().decode(call.content ?? new Uint8Array()));
       const r = await tool.execute(args ?? {});

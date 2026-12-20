@@ -248,4 +248,35 @@ describe("an embedding host's tools, rules and hooks", () => {
     expect(answered.status).toBe("completed");
     expect((await seenIn(again, session.id)).charges).toBe(1);
   });
+
+  it("runs no further host tool of a batch once the gate asks about one", async () => {
+    const ann = restClient(harness, "host:ann");
+    const session = await ann.startSession({ project: "proj" });
+    const turn = await ann.sendMessage(session.id, {
+      content: [call("host_charge", { amount: 1 }), call("host_echo", { text: "later" })].join(
+        "\n",
+      ),
+    });
+    expect(turn.status).toBe("waiting");
+    const id = String(turn.stop_reason?.approval_ids?.[0]);
+    await ann.waitTurn((await ann.answerApproval(id, { decision: "deny" })).accepted);
+    expect((await seenIn(ann, session.id)).calls).toEqual([]);
+  });
+
+  it("counts an approved call against the limits on tool calls", async () => {
+    const ann = restClient(harness, "host:ann");
+    const session = await ann.startSession({
+      project: "proj",
+      limits: [{ meter: "tool_calls", value: 1, period: "total" }],
+    });
+    const turn = await ann.sendMessage(session.id, { content: call("host_charge", { amount: 2 }) });
+    const id = String(turn.stop_reason?.approval_ids?.[0]);
+    const { accepted } = await ann.answerApproval(id, { decision: "allow", scope: "once" });
+    expect(results(await ann.waitTurn(accepted)).at(-1)).toMatchObject({ isError: false });
+    const next = await ann.sendMessage(session.id, { content: call("host_echo", { text: "x" }) });
+    expect(toolResult(next)).toMatchObject({
+      isError: true,
+      output: expect.stringContaining("tool_calls"),
+    });
+  });
 });
