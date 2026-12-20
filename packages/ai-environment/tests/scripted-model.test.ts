@@ -80,6 +80,21 @@ describe("the scripted model", () => {
     expect(healed.message.stopReason).toBe("stop");
   });
 
+  it("says what SAY tells it to, word for word", async () => {
+    const { ask } = setup();
+    const said = await ask([
+      {
+        role: "user",
+        content: "SAY Set it up first [[/guide.md#setup]].\nThen run.",
+        timestamp: 0,
+      },
+    ]);
+    expect(said.message.content).toEqual([
+      { type: "text", text: "Set it up first [[/guide.md#setup]].\nThen run." },
+    ]);
+    expect(said.message.stopReason).toBe("stop");
+  });
+
   it("holds a turn until the test releases it", async () => {
     const { model, ask } = setup();
     let done = false;

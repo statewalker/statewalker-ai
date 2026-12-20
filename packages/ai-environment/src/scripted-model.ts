@@ -7,6 +7,7 @@
 //   FAIL                      the model refuses the request (HTTP 400): the turn fails
 //   HOLD <name>               "OK", once the test releases <name> (a turn that stays running)
 //   BIG <name>                "OK", reporting 140000 prompt tokens (a context near a large window)
+//   SAY <text>                answers <text> word for word (the rest of the message, lines too)
 //   anything else             "OK"
 // A model name can be made to fail (`fail(name, status)`): its requests answer that HTTP status, so
 // tests can overload, rate-limit or refuse one model and watch the gateway fall back. Every answer
@@ -161,6 +162,7 @@ export function scriptedModel(): ScriptedModel {
       await h.released;
     }
     const call = /^CALL\s+(\S+)\s*([\s\S]*)$/.exec(lastUserText);
+    const say = /^SAY\s+([\s\S]*)$/.exec(lastUserText);
     let message: Record<string, unknown>;
     let finish: string;
     if (classifier) {
@@ -187,6 +189,9 @@ export function scriptedModel(): ScriptedModel {
       for (let i = messages.length - 1; i >= 0 && messages[i]?.role === "tool"; i--)
         results.unshift(text(messages[i]?.content));
       message = { role: "assistant", content: `RESULT: ${results.join(" | ")}` };
+      finish = "stop";
+    } else if (say && lastIsUser) {
+      message = { role: "assistant", content: say[1] };
       finish = "stop";
     } else if (call) {
       const lines = lastUserText.split("\n");
