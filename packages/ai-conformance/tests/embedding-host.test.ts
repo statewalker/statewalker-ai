@@ -259,7 +259,9 @@ describe("an embedding host's tools, rules and hooks", () => {
     });
     expect(turn.status).toBe("waiting");
     const id = String(turn.stop_reason?.approval_ids?.[0]);
-    await ann.waitTurn((await ann.answerApproval(id, { decision: "deny", scope: "once" })).accepted);
+    await ann.waitTurn(
+      (await ann.answerApproval(id, { decision: "deny", scope: "once" })).accepted,
+    );
     expect((await seenIn(ann, session.id)).calls).toEqual([]);
   });
 
