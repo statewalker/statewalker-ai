@@ -41,7 +41,8 @@ await engine.download("SmolLM2-360M-Instruct-q4f16_1-MLC", (p) => console.log(p.
 process with no network and no key, on Node, Bun, workerd and in a page (statewalker/statewalker-root#938).
 `CALL <tool> <json args>` answers that tool call, and the next request (carrying its result)
 answers `RESULT: <result>`; `FAIL` refuses; `HOLD <name>` waits until the test calls
-`release(name)`; `BIG` reports a context of 140000 tokens; anything else answers `OK`. It also
+`release(name)`; `BIG` reports a context of 140000 tokens; `SAY <text>` answers the text word for word; anything
+else answers `OK`. It also
 answers the harness's summarizer and risk classifier, and `fail(model, status)` makes a model
 answer an HTTP error so a test can watch the fallbacks. It is a local engine, so it serves the
 `local` provider's models:
