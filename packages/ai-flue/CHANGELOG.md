@@ -1,5 +1,18 @@
 # @statewalker/ai-flue
 
+## 0.5.0
+
+### Minor Changes
+
+- 357dcee: An embedding host gives the agent its own tools (each call gets the caller and the turn's signal), decides every tool call before the harness's own checks (allow, deny with a reason, or ask: the turn waits on the user's approval and the approved call runs once), and runs hooks before a turn's first tool call. `admitTool` gets the call's arguments; tool documents may have the `host` source and route; approvals may stand for a `host` call.
+
+### Patch Changes
+
+- Updated dependencies [357dcee]
+- Updated dependencies [3cf3e12]
+  - @statewalker/ai-environment@0.5.0
+  - @statewalker/ai-sessions@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes
