@@ -352,8 +352,23 @@ function filesChannel(env: Env): Response {
   return new Response(null, { status: 101, webSocket: client });
 }
 
+/**
+ * The request as the routes below see it: under ROUTE_PREFIX (statewalker/statewalker-root#936),
+ * the prefix taken off its path; `undefined` for a path outside the prefix.
+ */
+function unprefixed(request: Request, env: Env): Request | undefined {
+  const prefix = (env.ROUTE_PREFIX ?? "").replace(/\/+$/, "");
+  if (!prefix) return request;
+  const url = new URL(request.url);
+  if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) return undefined;
+  url.pathname = url.pathname.slice(prefix.length) || "/";
+  return new Request(url, request);
+}
+
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(original: Request, env: Env): Promise<Response> {
+    const request = unprefixed(original, env);
+    if (!request) return json({ error: "ENOENT: no such route" }, 404);
     const path = new URL(request.url).pathname;
     try {
       if (path === "/v1/rpc") return rpcChannel(request, env);

@@ -594,7 +594,9 @@ describe("the event stream over SSE", () => {
   });
 
   it("ends an open stream with an error event once its token expires", async () => {
-    const token = await login(deployment, "ann-rest", { ttlMs: 1500 });
+    // Long enough to start the session and open the stream on a slow runner (CI's Bun job missed
+    // 1.5 s), short enough to see it expire.
+    const token = await login(deployment, "ann-rest", { ttlMs: 5000 });
     const client = restClient(deployment, token);
     const session = await client.startSession({ project: "alpha" });
     const seen: SseFrame[] = [];

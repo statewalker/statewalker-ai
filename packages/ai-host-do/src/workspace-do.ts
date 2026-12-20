@@ -215,9 +215,11 @@ import { type DatabaseCall, DatabaseGate, type DatabaseView } from "./database-g
 import { databaseOf } from "./db-tools.js";
 import { agentRun, DefinitionsStore, type PluginLevel } from "./definitions-store.js";
 import { egressTransport } from "./egress-host.js";
+import { embeddingHost, hostRoleSource, hostSecrets } from "./embedding-host.js";
 import {
   agentOf,
   blockSizeOf,
+  databaseDoOf,
   deploymentModes,
   deploymentRules,
   type Env,
@@ -405,6 +407,18 @@ export class Workspace extends DurableObject<Env> {
       DEFAULT_SYSTEM_FOLDER,
     );
     const sources: RoleSource[] = [];
+    // An embedding host's members answer first; the projects it does not know fall through.
+    const host = embeddingHost();
+    if (host?.members)
+      sources.push(
+        hostRoleSource(
+          host as Parameters<typeof hostRoleSource>[0],
+          this.#name,
+          env,
+          async (path) => tryReadText(await this.#store, path),
+          DEFAULT_SYSTEM_FOLDER,
+        ),
+      );
     for (const name of (env.ROLE_SOURCES || "file").split(",").map((s) => s.trim())) {
       if (name === "file") sources.push(files);
       else if (name === "sql") sources.push(this.#sqlRoles);
@@ -435,7 +449,7 @@ export class Workspace extends DurableObject<Env> {
       authority: this.#authority,
       store: this.#store,
       systemFolder: DEFAULT_SYSTEM_FOLDER,
-      backend: (name) => env.DATABASE.get(env.DATABASE.idFromName(name)),
+      backend: (name) => databaseDoOf(env, name),
       access: (project, user) => this.#access(project, user),
       decide: async (facts, req) => {
         const decide = await this.#decider(facts, await this.#store);
@@ -730,7 +744,18 @@ export class Workspace extends DurableObject<Env> {
 
   // --- the model gateway (statewalker/statewalker-root#105, #134) ------------------------------
 
-  #readDeploymentModels(): ModelsConfig {
+  /**
+   * The deployment level of the model configuration: an embedding host's for this workspace, read
+   * each time (its owner may change it; statewalker/statewalker-root#936), else MODELS.
+   */
+  async #readDeploymentModels(): Promise<ModelsConfig> {
+    const host = embeddingHost();
+    const hosted = host?.models ? await host.models(this.#name, this.env) : undefined;
+    if (hosted !== undefined) {
+      const { config, problems } = parseModelsConfig(JSON.stringify(hosted));
+      if (problems.length) console.warn(`the embedding host's models: ${problems.join("; ")}`);
+      return config;
+    }
     if (!this.#deploymentModels) {
       const { config, problems } = parseModelsConfig(this.env.MODELS);
       if (problems.length) console.warn(`MODELS: ${problems.join("; ")}`);
@@ -770,7 +795,7 @@ export class Workspace extends DurableObject<Env> {
       return config;
     };
     const { catalog, problems } = resolveModels([
-      { level: "deployment", config: this.#readDeploymentModels() },
+      { level: "deployment", config: await this.#readDeploymentModels() },
       {
         level: "workspace",
         config: await read(`/${DEFAULT_SYSTEM_FOLDER}/${MODELS_FILE}`, "workspace"),
@@ -812,7 +837,7 @@ export class Workspace extends DurableObject<Env> {
         ? call.turn
         : undefined;
     const gateway = new ModelGateway({
-      secrets: sessionSecrets(this.#secrets, this.#deploymentSecrets(), facts),
+      secrets: sessionSecrets(this.#secrets, await this.#deploymentSecrets(), facts),
       // The runtime's local model engine, where its host declared one (a browser page, #143).
       local: localEngine(),
       // The budget records every request; limits reserve its worst case in `admit` and settle it
@@ -962,7 +987,10 @@ export class Workspace extends DurableObject<Env> {
     });
     for (const m of Object.values(catalog.models)) views.push(await view(m));
     if (query.discover) {
-      const secrets = sessionSecrets(this.#secrets, this.#deploymentSecrets(), { project, user });
+      const secrets = sessionSecrets(this.#secrets, await this.#deploymentSecrets(), {
+        project,
+        user,
+      });
       for (const provider of Object.values(catalog.providers)) {
         let names: string[] = [];
         try {
@@ -1543,7 +1571,7 @@ export class Workspace extends DurableObject<Env> {
           ...(agentsMd ? { agentsMd } : {}),
         });
         const gateway = new ModelGateway({
-          secrets: sessionSecrets(this.#secrets, this.#deploymentSecrets(), facts),
+          secrets: sessionSecrets(this.#secrets, await this.#deploymentSecrets(), facts),
           local: localEngine(),
           // The classifier spends the workspace's budget like any request (#179).
           meter: this.#modelMeter(facts.project, facts.user),
@@ -1936,7 +1964,7 @@ export class Workspace extends DurableObject<Env> {
       },
       ...(body !== undefined ? { body } : {}),
     };
-    const lookup = sessionSecrets(this.#secrets, this.#deploymentSecrets(), facts);
+    const lookup = sessionSecrets(this.#secrets, await this.#deploymentSecrets(), facts);
     const resolved = await resolveSecrets(request, UHP_PLUGIN, lookup);
     if (!resolved.ok) return { status: 0, error: resolved.error, refused: true };
     const meta = this.#limits.meta(facts.project, facts.user, facts.session, options.turn);
@@ -3290,13 +3318,20 @@ export class Workspace extends DurableObject<Env> {
     this.#registry.grant(user, grant);
   }
 
-  #deploymentSecrets() {
-    // A browser deployment has none, whatever it was given.
-    if (this.#browser) return deploymentSecrets(undefined, {});
-    return deploymentSecrets(
-      this.env.DEPLOYMENT_SECRETS,
-      this.env as unknown as Record<string, unknown>,
-    );
+  /**
+   * The deployment's secrets: an embedding host's for this workspace (statewalker/statewalker-root#936),
+   * and the ones DEPLOYMENT_SECRETS declares. A browser deployment declares none, whatever it was
+   * given; an embedding host in the page still gives its own (they are the page's, not a
+   * deployment key shipped to it).
+   */
+  async #deploymentSecrets() {
+    const declared = this.#browser
+      ? deploymentSecrets(undefined, {})
+      : deploymentSecrets(
+          this.env.DEPLOYMENT_SECRETS,
+          this.env as unknown as Record<string, unknown>,
+        );
+    return hostSecrets(embeddingHost(), this.#name, this.env, declared);
   }
 
   /**
@@ -3359,7 +3394,7 @@ export class Workspace extends DurableObject<Env> {
     const s = await this.#secretScope(capability, scope, false);
     const infos =
       s.level === "deployment"
-        ? this.#deploymentSecrets().info
+        ? (await this.#deploymentSecrets()).info
         : this.#secrets.list(s.level, s.scope);
     return infos.map((i) => this.#view(i));
   }
@@ -3477,6 +3512,7 @@ export class Workspace extends DurableObject<Env> {
     const { needs, plugin } = o;
     const store = await this.#store;
     const transport = await egressTransport();
+    const deploymentKeys = await this.#deploymentSecrets();
     let approval: ApprovalRequest | undefined;
     const meta = this.#limits.meta(
       facts.project,
@@ -3514,7 +3550,7 @@ export class Workspace extends DurableObject<Env> {
               ? {
                   secrets: {
                     plugin,
-                    lookup: sessionSecrets(this.#secrets, this.#deploymentSecrets(), facts),
+                    lookup: sessionSecrets(this.#secrets, deploymentKeys, facts),
                   },
                 }
               : {}),
@@ -3643,7 +3679,7 @@ export class Workspace extends DurableObject<Env> {
     plugin: string,
     turn?: string,
   ): Promise<GatewayResult & { warnings?: WarningView[] }> {
-    const lookup = sessionSecrets(this.#secrets, this.#deploymentSecrets(), facts);
+    const lookup = sessionSecrets(this.#secrets, await this.#deploymentSecrets(), facts);
     const meta = this.#limits.meta(
       facts.project,
       facts.user,
@@ -3813,7 +3849,7 @@ export class Workspace extends DurableObject<Env> {
       ...(project ? await this.#secrets.values("project", project) : []),
       ...(await this.#secrets.values("workspace", "")),
     ];
-    const deployment = this.#deploymentSecrets();
+    const deployment = await this.#deploymentSecrets();
     for (const info of deployment.info) {
       const value = deployment.open(info.name)?.value;
       if (value) values.push(value);

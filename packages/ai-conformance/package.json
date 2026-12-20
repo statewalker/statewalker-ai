@@ -30,6 +30,7 @@
     "vitest": "catalog:",
     "@statewalker/ai-environment": "workspace:^",
     "@statewalker/webrun-files": "catalog:",
+    "@statewalker/webrun-files-mem": "catalog:",
     "@statewalker/webrun-files-rpc": "catalog:",
     "playwright": "catalog:",
     "vite": "catalog:",

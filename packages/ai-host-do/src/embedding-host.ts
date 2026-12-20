@@ -1,0 +1,151 @@
+// The embedding host (statewalker/statewalker-root#936): another application's Worker that runs the
+// harness inside its own deployment gives it, through this object, what a standalone deployment
+// reads from its own Issuer, Worker vars and store:
+// - who a caller is, from the host's own access tokens (the Issuer and DEV_LOGIN stay for
+//   standalone deployments, and for a host that leaves `identify` out);
+// - a workspace's files, its first-level folders the projects, already narrowed by the host's own
+//   rules for agents (the harness's gate still applies its ignore rules and pre-images on top);
+// - the members of a project and their roles;
+// - the model configuration and the secrets (the provider keys) of a workspace, at deployment
+//   level, each secret bound to its plugins and hosts as DEPLOYMENT_SECRETS' are.
+// Every part is optional: what the host leaves out, the deployment's own configuration answers.
+// The host installs it in its Worker's module scope, before any request, so every Durable Object
+// of the same realm finds it (each method gets the Worker's `env`, to reach the host's own
+// bindings). It is held on the realm's global object, so a Worker bundled with its own copy of
+// this package finds it too.
+import { parseRolesFile, type RoleSource, rolesFilePath } from "@statewalker/ai-access";
+import {
+  checkBinding,
+  checkSecretName,
+  type ResolvedSecret,
+  type SecretInfo,
+} from "@statewalker/ai-environment";
+import type { FilesApi } from "@statewalker/webrun-files";
+
+/** A caller the host vouches for: a user of one workspace, until `expires` (ms since the epoch). */
+export interface HostCaller {
+  user: string;
+  workspace: string;
+  expires?: number;
+}
+
+/** A secret of the host's, and where it may go (the plugins and hosts it is bound to). */
+export interface HostSecret {
+  value: string;
+  plugins: string[];
+  hosts: string[];
+}
+
+export interface EmbeddingHost {
+  /**
+   * The caller an access token names, by the host's own tokens. Throws (EAUTH) for a token that
+   * names nobody. Called on every session API call, as the Issuer's tokens are checked.
+   */
+  identify?(token: string, env: unknown): Promise<HostCaller>;
+  /**
+   * The files of a workspace (its first-level folders are its projects), as agents and members may
+   * see them under the host's rules: what the host hides is neither listed nor readable through it.
+   */
+  files?(workspace: string, env: unknown): Promise<FilesApi>;
+  /**
+   * The members of a project of a workspace and their roles (`owner`, `editor`, `viewer`, or the
+   * project's own, defined in its roles file), `undefined` when the host does not know the project:
+   * the deployment's role sources (ROLE_SOURCES) answer it then. The project `""` is the
+   * workspace itself (its admins).
+   */
+  members?(
+    workspace: string,
+    project: string,
+    env: unknown,
+  ): Promise<Record<string, string[]> | undefined>;
+  /**
+   * The workspace's model configuration at deployment level (`{providers, models, allow?,
+   * default?}`, as the MODELS var), in place of MODELS. `undefined`: MODELS answers.
+   */
+  models?(workspace: string, env: unknown): Promise<unknown>;
+  /** The workspace's deployment-level secrets, by name, beside DEPLOYMENT_SECRETS'. */
+  secrets?(workspace: string, env: unknown): Promise<Record<string, HostSecret>>;
+}
+
+const KEY = Symbol.for("@statewalker/ai-host-do/embedding-host");
+type Holder = { [KEY]?: EmbeddingHost };
+
+/** Installs this realm's embedding host; `undefined` withdraws it. */
+export function installEmbeddingHost(host: EmbeddingHost | undefined): void {
+  const g = globalThis as Holder;
+  if (host) g[KEY] = host;
+  else delete g[KEY];
+}
+
+/** This realm's embedding host, when one is installed. */
+export function embeddingHost(): EmbeddingHost | undefined {
+  return (globalThis as Holder)[KEY];
+}
+
+/**
+ * The role source of an embedding host's members (first in a Workspace DO's chain). A project's own
+ * roles are defined in its roles file, as for the other sources.
+ */
+export function hostRoleSource(
+  host: EmbeddingHost & Required<Pick<EmbeddingHost, "members">>,
+  workspace: string,
+  env: unknown,
+  readText: (path: string) => Promise<string | undefined>,
+  systemFolder: string,
+): RoleSource {
+  const members = (project: string) => host.members(workspace, project, env);
+  return {
+    members,
+    async access(project, user) {
+      const all = await members(project);
+      if (!all) return undefined;
+      const roles = Object.hasOwn(all, user) ? (all[user] ?? []) : [];
+      const definitions =
+        roles.length === 0
+          ? {}
+          : parseRolesFile(await readText(rolesFilePath(project, systemFolder)));
+      return { roles, definitions };
+    },
+    async workspaceRoles(user) {
+      const all = await members("");
+      return all && Object.hasOwn(all, user) ? (all[user] ?? []) : [];
+    },
+  };
+}
+
+/**
+ * The deployment secrets of a workspace: an embedding host's, then the ones DEPLOYMENT_SECRETS
+ * declares (`declared`), as one set. A host secret with a bad name or binding is left out, with a
+ * warning.
+ */
+export async function hostSecrets(
+  host: EmbeddingHost | undefined,
+  workspace: string,
+  env: unknown,
+  declared: { info: SecretInfo[]; open(name: string): ResolvedSecret | undefined },
+): Promise<{ info: SecretInfo[]; open(name: string): ResolvedSecret | undefined }> {
+  if (!host?.secrets) return declared;
+  const own = new Map<string, ResolvedSecret>();
+  for (const [name, secret] of Object.entries((await host.secrets(workspace, env)) ?? {})) {
+    try {
+      const bindings = checkBinding({ plugins: secret.plugins, hosts: secret.hosts });
+      if (typeof secret.value !== "string" || !secret.value) continue;
+      own.set(checkSecretName(name), { name, level: "deployment", value: secret.value, bindings });
+    } catch (e) {
+      console.warn(`the embedding host's secret ${name}: ${String((e as Error)?.message ?? e)}`);
+    }
+  }
+  return {
+    info: [
+      ...[...own.values()].map((s) => ({
+        name: s.name,
+        level: "deployment" as const,
+        scope: "",
+        bindings: s.bindings,
+        updated: 0,
+      })),
+      ...declared.info.filter((i) => !own.has(i.name)),
+    ],
+    open: (name) => own.get(name) ?? declared.open(name),
+  };
+}
