@@ -83,7 +83,11 @@ describe("the scripted model", () => {
   it("says what SAY tells it to, word for word", async () => {
     const { ask } = setup();
     const said = await ask([
-      { role: "user", content: "SAY Set it up first [[/guide.md#setup]].\nThen run.", timestamp: 0 },
+      {
+        role: "user",
+        content: "SAY Set it up first [[/guide.md#setup]].\nThen run.",
+        timestamp: 0,
+      },
     ]);
     expect(said.message.content).toEqual([
       { type: "text", text: "Set it up first [[/guide.md#setup]].\nThen run." },
