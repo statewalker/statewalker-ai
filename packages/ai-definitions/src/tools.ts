@@ -29,7 +29,8 @@ export const OPERATION_ID = /^[a-z][a-z0-9_]{0,47}$/;
 /** What a tool does, which drives the mode: read tools are allowed where reads are. */
 export type ToolAction = "read" | "write" | "admin";
 
-export type ToolSource = "harness" | "native" | "rest" | "mcp";
+/** `host`: an embedding host's own tool (statewalker/statewalker-root#937). */
+export type ToolSource = "harness" | "host" | "native" | "rest" | "mcp";
 
 export interface RestParam {
   name: string;
@@ -49,6 +50,8 @@ export interface RestAuth {
 /** How the harness reaches the real tool. Never shown to a model. */
 export type ToolRoute =
   | { kind: "harness"; entry: string }
+  // An embedding host's own tool, run in the agent session's realm (statewalker/statewalker-root#937).
+  | { kind: "host"; entry: string }
   | {
       kind: "native";
       /** The tool's operationId. */

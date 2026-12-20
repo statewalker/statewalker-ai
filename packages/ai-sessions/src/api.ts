@@ -403,6 +403,11 @@ export interface StoredAction {
     | "move"
     | "db"
     | "tool"
+    /**
+     * An embedding host's tool call its gate asked about (statewalker/statewalker-root#937): the
+     * path is the tool's name, the content its arguments as JSON.
+     */
+    | "host"
     | "limit"
     | "memory"
     /** Publishing a task or a reply (`tasks`: the path is the subject, the content the call as JSON). */

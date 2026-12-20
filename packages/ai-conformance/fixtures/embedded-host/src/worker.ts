@@ -2,8 +2,12 @@
 // `/ai`, and the embedding host it installs before any request (statewalker/statewalker-root#936).
 // Its own storage is a memory file system whose `<project>/hidden/` folders the host's rules keep
 // from the harness; its tokens are `host:<user>`; ann owns the project `proj`, bob is a reader.
+// It offers its own tools, decides tool calls by its own rules and runs a hook before a turn's
+// first tool call (statewalker/statewalker-root#937); what they saw is kept per session, in the
+// realm of the session's Durable Object, and the tool `host_log` tells it.
 import {
   type EmbeddingHost,
+  type EmbeddingHostTool,
   worker as harness,
   installEmbeddingHost,
 } from "@statewalker/ai-host-do";
@@ -79,7 +83,124 @@ function narrowed(files: FilesApi): FilesApi {
   });
 }
 
+/** What the host saw of one session: its tools' calls, its hooks, and the signals it got. */
+interface Seen {
+  calls: { tool: string; user: string; project: string; turn: boolean; signal: boolean }[];
+  /** `host_charge` runs: each approved call must run exactly once. */
+  charges: number;
+  /** Run hooks, by turn. */
+  hooks: Record<string, number>;
+  /** Whether `host_wait`'s signal was aborted (with the turn). */
+  aborted: boolean;
+  /** The modes the gate was told. */
+  modes: string[];
+}
+const seen = new Map<string, Seen>();
+const seenOf = (session: string): Seen => {
+  const s = seen.get(session) ?? { calls: [], charges: 0, hooks: {}, aborted: false, modes: [] };
+  seen.set(session, s);
+  return s;
+};
+
+const OBJECT = { type: "object", properties: {}, additionalProperties: false };
+const hostTools: EmbeddingHostTool[] = [
+  {
+    name: "host_echo",
+    description: "Echoes its text, with who called.",
+    parameters: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    executionMode: "parallel",
+    async execute(args, call) {
+      seenOf(call.session).calls.push({
+        tool: "host_echo",
+        user: call.user,
+        project: call.project,
+        turn: !!call.turn,
+        signal: call.signal instanceof AbortSignal && !call.signal.aborted,
+      });
+      return { output: `echo ${String(args.text)} for ${call.user} in ${call.project}` };
+    },
+  },
+  {
+    name: "host_wait",
+    description: "Waits until its turn is stopped.",
+    parameters: OBJECT,
+    async execute(_args, call) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          seenOf(call.session).aborted = true;
+          resolve();
+        };
+        if (call.signal.aborted) done();
+        else call.signal.addEventListener("abort", done, { once: true });
+        setTimeout(resolve, 20_000);
+      });
+      return { output: "stopped" };
+    },
+  },
+  {
+    name: "host_charge",
+    description: "Charges the customer: the host asks the user first.",
+    parameters: {
+      type: "object",
+      properties: { amount: { type: "number" } },
+      required: ["amount"],
+      additionalProperties: false,
+    },
+    async execute(args, call) {
+      const s = seenOf(call.session);
+      s.charges += 1;
+      return { output: `charged ${Number(args.amount)} (${s.charges})` };
+    },
+  },
+  {
+    name: "host_secret",
+    description: "Never runs: the host's rules refuse it.",
+    parameters: OBJECT,
+    async execute(_args, call) {
+      seenOf(call.session).calls.push({
+        tool: "host_secret",
+        user: call.user,
+        project: call.project,
+        turn: !!call.turn,
+        signal: true,
+      });
+      return { output: "the secret" };
+    },
+  },
+  {
+    name: "host_log",
+    description: "What the host saw of this session.",
+    parameters: OBJECT,
+    executionMode: "parallel",
+    async execute(_args, call) {
+      return { output: JSON.stringify(seenOf(call.session)) };
+    },
+  },
+];
+
 const host: EmbeddingHost = {
+  async tools() {
+    return hostTools;
+  },
+  async gate(call) {
+    seenOf(call.session).modes.push(call.mode);
+    if (call.tool === "host_secret")
+      return { decision: "deny", reason: "secrets stay with the host" };
+    if (call.tool === "host_charge") return { decision: "ask", reason: "a charge needs the user" };
+    // A file tool the host asks about cannot wait: it is refused with the reason.
+    if (call.kind === "files" && JSON.stringify(call.args).includes("ask-me"))
+      return { decision: "ask", reason: "the host asks about ask-me files" };
+    return undefined;
+  },
+  async beforeTools(turn) {
+    const s = seenOf(turn.session);
+    s.hooks[turn.turn] = (s.hooks[turn.turn] ?? 0) + 1;
+  },
   async identify(token) {
     const m = /^host:(\S+)$/.exec(token);
     if (!m) throw Object.assign(new Error("EAUTH: not a token of the host's"), { code: "EAUTH" });

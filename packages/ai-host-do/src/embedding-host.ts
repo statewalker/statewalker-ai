@@ -65,7 +65,91 @@ export interface EmbeddingHost {
   models?(workspace: string, env: unknown): Promise<unknown>;
   /** The workspace's deployment-level secrets, by name, beside DEPLOYMENT_SECRETS'. */
   secrets?(workspace: string, env: unknown): Promise<Record<string, HostSecret>>;
+  /**
+   * The host's own tools for a session (statewalker/statewalker-root#937), offered to its model
+   * beside the harness's and the plugins' (a name the session already has is left out). Asked at
+   * every turn, so what the host offers may change between turns. Each runs in the session's
+   * Durable Object, in the host's realm.
+   */
+  tools?(session: HostSession, env: unknown): Promise<EmbeddingHostTool[]>;
+  /**
+   * The host's rule for one tool call, before the harness's own checks (its limits, its mode and
+   * path rules for files): `allow` (or nothing) lets the harness decide; `deny` refuses the call
+   * and its reason is what the model sees; `ask` ends the turn waiting on the user's approval,
+   * and approving it runs the stored call once. Asked for every call the model makes, whoever's
+   * tool it is. File and shell tools (`kind` "files") cannot wait on this approval: their `ask`
+   * is refused with its reason (their changes wait on the harness's own approvals). An unattended
+   * session's `ask` is refused too.
+   */
+  gate?(call: HostToolCall, env: unknown): Promise<HostGateAnswer | undefined>;
+  /**
+   * Run hooks: called once before the first tool call of each turn (none when a turn calls no
+   * tool), before the gate. A hook that throws refuses that call with its message.
+   */
+  beforeTools?(turn: HostSession & { turn: string }, env: unknown): Promise<void>;
 }
+
+/** One agent session, as the host's tools, gate and hooks see it. */
+export interface HostSession {
+  user: string;
+  workspace: string;
+  project: string;
+  /** The agent session's id. */
+  session: string;
+  /** The session's agent. */
+  agent: string;
+}
+
+/** What a host tool's call gets beside its arguments: who called, and when to stop. */
+export interface HostToolContext extends HostSession {
+  /** The turn the call belongs to (for a call replayed after an approval, the answer's turn). */
+  turn?: string;
+  /**
+   * Aborted when the turn is: the tool stops what it does. A call replayed after an approval gets
+   * a signal that is not aborted yet (statewalker/statewalker-ai#134).
+   */
+  signal: AbortSignal;
+}
+
+/** A tool the host runs for the agent. */
+export interface EmbeddingHostTool {
+  /** Unique among the session's tools (the harness's are `memory`, `db.*`, `tasks.*`, ...). */
+  name: string;
+  description: string;
+  /** A closed JSON Schema object for the tool's input. */
+  parameters: Record<string, unknown>;
+  /** Read tools may run in parallel with others of their batch; the default is one at a time. */
+  executionMode?: "parallel" | "sequential";
+  execute(
+    args: Record<string, unknown>,
+    context: HostToolContext,
+  ): Promise<{ output: string; isError?: boolean }>;
+}
+
+/** One tool call, as the host's gate decides it. */
+export interface HostToolCall extends HostSession {
+  /** The turn the call belongs to (none for a call through the session's MCP endpoint). */
+  turn?: string;
+  tool: string;
+  args: Record<string, unknown>;
+  /**
+   * Whose tool it is: `host` (the host's own), `harness` (memory, databases, tasks, sessions,
+   * sub-agents), `files` (the file and shell tools), or a plugin tool's route (`rest`, `mcp`,
+   * `native`, ...).
+   */
+  kind: string;
+  /**
+   * The session's mode, a preset of the harness's own checks (`default`, `acceptEdits`, `plan`,
+   * `auto`, `dontAsk`, `bypassPermissions`, or the deployment's): the host may follow it.
+   */
+  mode: string;
+}
+
+/** The host gate's answer to one tool call. */
+export type HostGateAnswer =
+  | { decision: "allow" }
+  | { decision: "deny"; reason: string }
+  | { decision: "ask"; reason: string };
 
 const KEY = Symbol.for("@statewalker/ai-host-do/embedding-host");
 type Holder = { [KEY]?: EmbeddingHost };
