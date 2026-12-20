@@ -1,5 +1,11 @@
 # @statewalker/ai-host-do
 
+## 0.7.0
+
+### Minor Changes
+
+- 480e941: An embedding host can add instructions to every turn (`EmbeddingHost.instructions`), after the agent's own (statewalker/statewalker-root#941).
+
 ## 0.6.0
 
 ### Minor Changes
