@@ -649,7 +649,14 @@ export class AgentSession extends DurableObject<Env> {
         const replayable = new Set(set.hostTools.map((t) => t.name));
         // Memory, primed at the session's start and after each compaction (#157).
         const memory = await this.#priming(config, context, emit);
-        const instructions = [config.run?.instructions, memory.instructions, memory.data]
+        // The embedding host's instructions for the session, after the agent's own (#941).
+        const hostInstructions = await host?.instructions?.(who, env);
+        const instructions = [
+          config.run?.instructions,
+          hostInstructions,
+          memory.instructions,
+          memory.data,
+        ]
           .filter((x) => x?.trim())
           .join("\n\n");
         return this.#flueOf(config.id).run(

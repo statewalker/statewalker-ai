@@ -87,6 +87,13 @@ export interface EmbeddingHost {
    * tool), before the gate. A hook that throws refuses that call with its message.
    */
   beforeTools?(turn: HostSession & { turn: string }, env: unknown): Promise<void>;
+  /**
+   * The host's instructions for a session (statewalker/statewalker-root#941): text the model gets
+   * after the agent's own instructions, as the plugins the host has installed now ask. Asked at
+   * every turn, so what the host adds may change between turns; nothing (or blank) adds nothing.
+   * A host that throws fails the turn with its message.
+   */
+  instructions?(session: HostSession, env: unknown): Promise<string | undefined>;
 }
 
 /** One agent session, as the host's tools, gate and hooks see it. */

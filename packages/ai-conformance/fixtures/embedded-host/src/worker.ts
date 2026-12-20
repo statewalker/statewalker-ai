@@ -197,6 +197,9 @@ const host: EmbeddingHost = {
       return { decision: "ask", reason: "the host asks about ask-me files" };
     return undefined;
   },
+  async instructions(session) {
+    return `HOST-RULE for ${session.user} in ${session.project}`;
+  },
   async beforeTools(turn) {
     const s = seenOf(turn.session);
     s.hooks[turn.turn] = (s.hooks[turn.turn] ?? 0) + 1;
