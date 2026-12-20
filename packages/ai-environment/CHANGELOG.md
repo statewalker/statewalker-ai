@@ -1,5 +1,12 @@
 # @statewalker/ai-environment
 
+## 0.5.1
+
+### Patch Changes
+
+- c09738a: The scripted model answers `SAY <text>` with the text, word for word, so a test can script a model's
+  answer (statewalker/statewalker-root#944).
+
 ## 0.5.0
 
 ### Minor Changes
