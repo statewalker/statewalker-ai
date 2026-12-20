@@ -72,6 +72,11 @@ describe("the harness in an embedding host", () => {
       body: JSON.stringify({ user: "ann" }),
     });
     expect(login.ok).toBe(false);
+    // A name of a service account's form is never a host's caller, whatever the host vouches.
+    const svc = await harness.fetch("/v1/sessions", {
+      headers: { authorization: "Bearer host:ci@app.svc" },
+    });
+    expect(svc.status).toBe(401);
   });
 
   it("lets the agent see only what the host's rules allow, and writes into the host's storage", async () => {

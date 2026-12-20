@@ -81,7 +81,7 @@ function narrowed(files: FilesApi): FilesApi {
 
 const host: EmbeddingHost = {
   async identify(token) {
-    const m = /^host:([a-z][a-z0-9-]*)$/.exec(token);
+    const m = /^host:(\S+)$/.exec(token);
     if (!m) throw Object.assign(new Error("EAUTH: not a token of the host's"), { code: "EAUTH" });
     return { user: String(m[1]), workspace: WORKSPACE, expires: Date.now() + 3_600_000 };
   },

@@ -59,7 +59,11 @@ Issuer, its vars and its store:
   plugins and hosts.
 
 Every part of the host is optional. Whatever the host leaves out, the deployment's own
-configuration supplies.
+configuration supplies. A host that identifies callers owns them all: the Issuer's tokens
+(and its service accounts' API keys) no longer open sessions, and a caller's name may not take a
+service account's form (`<name>@<workspace>.svc`). The paths the harness answers with (a turn's
+`stream_url`, `Location` headers, a webhook's `hook_path`) are relative to `ROUTE_PREFIX`, like the
+paths its clients send.
 
 ```ts
 // src/worker.ts of the application

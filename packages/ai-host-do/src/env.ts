@@ -1,6 +1,7 @@
 import {
   codedError,
   fromBase64,
+  isServiceAccount,
   type ModeDefinition,
   type PermissionRules,
   parseModes,
@@ -46,7 +47,8 @@ export interface Env {
   /**
    * The path every route of the harness is served under (statewalker/statewalker-root#936), such as
    * `/ai`: `/ai/v1/sessions` is the session API's `/v1/sessions`, and nothing is served outside it.
-   * Unset: the root.
+   * The paths the harness answers with (a turn's `stream_url`, `Location`, a webhook's `hook_path`)
+   * stay relative to that base, as its clients' own paths are. Unset: the root.
    */
   ROUTE_PREFIX?: string;
   /** The workspaces this deployment serves, comma-separated; the first is the default. */
@@ -330,6 +332,10 @@ export async function verifyToken(
   if (host?.identify) {
     const caller = await host.identify(token, env);
     if (!caller?.user || !caller.workspace) throw codedError("EAUTH", "invalid access token");
+    // `<name>@<workspace>.svc` is a service account's, never a person's: a host's callers may not
+    // take one (service accounts are the host's own concern when it identifies callers).
+    if (isServiceAccount(caller.user))
+      throw codedError("EAUTH", "an embedding host's caller cannot be a service account");
     const expires = caller.expires ?? Number.MAX_SAFE_INTEGER;
     if (expires <= Date.now()) throw codedError("EAUTH", "access token expired");
     return { user: caller.user, workspace: caller.workspace, issuer: "host", expires };

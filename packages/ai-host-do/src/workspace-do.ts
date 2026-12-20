@@ -1785,7 +1785,6 @@ export class Workspace extends DurableObject<Env> {
     return new TriggersHost({
       sql,
       workspace: this.#name,
-      routePrefix: (env.ROUTE_PREFIX ?? "").replace(/\/+$/, ""),
       now: () => this.#limits.clock.now(),
       tasks: this.#tasks,
       settings: triggerSettings(env.TRIGGERS, {
