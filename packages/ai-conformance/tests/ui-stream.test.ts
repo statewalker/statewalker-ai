@@ -479,7 +479,7 @@ describe("the AI SDK UI message stream over REST", () => {
   });
 
   it("ends an open UI message stream with an error once its token expires", async () => {
-    const token = await login(deployment, "fay-rest", { ttlMs: 1500 });
+    const token = await login(deployment, "fay-rest", { ttlMs: 5000 });
     const client = restClient(deployment, token);
     const s = await client.startSession({ project: "proj" });
     const h = `ui-expiry-${crypto.randomUUID()}`;

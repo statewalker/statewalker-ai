@@ -651,7 +651,7 @@ describe.each(transports)("the OpenAI projection over %s", (name, connect) => {
 describe("OpenAI streams and an expiring token", () => {
   it("ends an open Responses or Chat Completions stream with an error once its token expires", async () => {
     for (const kind of ["responses", "chat"]) {
-      const token = await login(deployment, "fay-rest", { ttlMs: 1500 });
+      const token = await login(deployment, "fay-rest", { ttlMs: 5000 });
       const { baseURL, fetch } = restClient(deployment, token).openai("oa-rest");
       const openai = new OpenAI({ apiKey: token, baseURL, fetch, maxRetries: 0 });
       const h = `oa-expiry-${kind}`;
