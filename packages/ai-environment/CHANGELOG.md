@@ -1,5 +1,12 @@
 # @statewalker/ai-environment
 
+## 0.5.0
+
+### Minor Changes
+
+- 357dcee: An embedding host gives the agent its own tools (each call gets the caller and the turn's signal), decides every tool call before the harness's own checks (allow, deny with a reason, or ask: the turn waits on the user's approval and the approved call runs once), and runs hooks before a turn's first tool call. `admitTool` gets the call's arguments; tool documents may have the `host` source and route; approvals may stand for a `host` call.
+- 3cf3e12: The scripted model is published as `@statewalker/ai-environment/scripted-model`: `scriptedModel()` answers OpenAI chat-completions requests in process (CALL, FAIL, HOLD, BIG, the summarizer and the risk classifier), with only the web platform's Request and Response, so tests run offline on Node, Bun, workerd and in a page. It is a `LocalEngine`: give it to the gateway as `local`, or install it with `installLocalEngine`, and the `local` provider's models answer from it.
+
 ## 0.4.0
 
 ### Minor Changes
