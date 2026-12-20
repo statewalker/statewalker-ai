@@ -1,5 +1,15 @@
 # @statewalker/ai-uhp-client
 
+## 0.5.1
+
+### Patch Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-environment ^0.5.0 -> ^0.5.1
+- Updated dependencies
+  - @statewalker/ai-sessions@0.5.1
+
 ## 0.5.0
 
 ### Minor Changes
