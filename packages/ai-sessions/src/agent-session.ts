@@ -991,10 +991,12 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     this.#running = running;
     running.done = this.#keepAwake(() => this.#run(config, next, running))
       .catch(() => {})
-      .finally(() => {
+      .then(() => {
         this.#running = undefined;
         this.#pump();
-      });
+      })
+      // The host closed under the turn, its storage with it: the next start runs what is queued.
+      .catch(() => {});
   }
 
   async #run(config: AgentSessionConfig, row: TurnRow, running: Running): Promise<void> {
