@@ -13,36 +13,32 @@
 // summaries and items) under Flue's system prompt and tools, so Flue's own history never reaches a
 // model and Flue's compaction is off. The adapter translates Flue's messages into items (from
 // Flue's live events) and keeps the turn and item ids the harness's.
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { createAssistantMessageEventStream, normalizeContext } from "@earendil-works/pi-ai";
+import { createProvider } from "@earendil-works/pi-ai/models";
 import {
-  createAssistantMessageEventStream,
-  createProvider,
-  normalizeContext,
-} from "@earendil-works/pi-ai";
+  defineExtension,
+  GenerationTask,
+  type Harness,
+  hook,
+  type ToolExecutionApi,
+  type ToolExecutionResult,
+  type ToolRegistration,
+  ToolTask,
+} from "@earendil-works/pi-durable";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
 import {
-  createBashTool,
-  createEditTool,
-  createGlobTool,
-  createGrepTool,
-  createReadTool,
-  createWriteTool,
   defineSkill,
   bash as flueBash,
-  observe,
+  setProvider,
   useAgentFinish,
+  useExtension,
   useModel,
   useSandbox,
   useSkill,
 } from "@flue/runtime";
-import { runWithCloudflareContext } from "@flue/runtime/cloudflare/internal";
-import {
-  configureFlueRuntime,
-  createCloudflareAgentRuntime,
-  createFlueContext,
-  parseSkillMarkdown,
-  registerFlueAgents,
-  resolveModel,
-  setProvider,
-} from "@flue/runtime/internal";
+import { createFlueAgentClass } from "@flue/runtime/cloudflare/internal";
+import { parseSkillMarkdown } from "@flue/runtime/internal";
 import {
   errorMessage,
   type ModelCall,
@@ -61,9 +57,12 @@ import type {
   TurnOutcome,
 } from "@statewalker/ai-sessions";
 import { type FilesApi, readFile } from "@statewalker/webrun-files";
+import { Agent } from "agents";
+import { PiHarness } from "agents/harness/pi";
 import { Bash, defineCommand } from "just-bash/browser";
 import { contextMessages } from "./context.js";
 import { FilesFs } from "./files-fs.js";
+import { globTool, grepTool } from "./search-tools.js";
 
 /**
  * The model gateway as a turn reaches it: the only way the loop reaches a model. It picks the model
@@ -260,28 +259,21 @@ export interface FlueTurn {
   onSteer?(listener: (steer: Steer) => void): void;
 }
 
-/** Flue's file and shell tools by name, built over the session's sandbox (the gated file view). */
-const TOOLS = {
-  read: createReadTool,
-  write: createWriteTool,
-  edit: createEditTool,
-  bash: createBashTool,
-  grep: createGrepTool,
-  glob: createGlobTool,
-} as const;
-export const TRACER_TOOLS: (keyof typeof TOOLS)[] = [
-  "read",
-  "write",
-  "edit",
-  "bash",
-  "grep",
-  "glob",
-];
+/** The file and shell tools by name, over the session's sandbox (the gated file view). */
+const TOOLS: ReadonlyMap<string, ToolRegistration> = new Map(
+  [...(CodingTools.tools as readonly ToolRegistration[]), grepTool, globTool].map((t) => [
+    t.name,
+    t,
+  ]),
+);
+export const TRACER_TOOLS = ["read", "write", "edit", "bash", "grep", "glob"] as const;
 
 /** The one Flue agent every agent session is an instance of; definitions come per session. */
 const AGENT = "harness";
 /** The provider id Flue resolves the session's model through: the model gateway. */
 const PROVIDER = "harness-gateway";
+/** Flue reads this off a provider that serves ids beyond its list: here every session's id. */
+const DYNAMIC_MODELS = Symbol.for("flue.dynamicModelTemplate");
 /** How long a cancelled turn waits for Flue to settle its submission before it ends anyway. */
 const ABORT_GRACE_MS = 2_000;
 /**
@@ -326,8 +318,6 @@ type Answer = { usage?: ModelUsage; skip?: true };
 /** A turn running on Flue: what its render, its model calls and its events reach. */
 interface LiveTurn {
   turn: FlueTurn;
-  /** The Flue submission (the turn's id). */
-  submission: string;
   /** The items the turn reported, in order: the in-turn part of its model context. */
   items: ItemInput[];
   /** Steered messages not yet handed to the model. */
@@ -336,6 +326,10 @@ interface LiveTurn {
   skills: unknown[];
   /** One entry per model call, taken by its answer's message (in order). */
   answers: Answer[];
+  /** The tool calls of the model's last answer, in its order, whose results are not reported yet. */
+  calls: string[];
+  /** Results of those calls that ended before an earlier one did, by tool call id. */
+  results: Map<string, Message>;
   /** The names of the secrets each host tool call used, by tool call id (never the values). */
   secrets: Map<string, string[]>;
   outcome: TurnOutcome;
@@ -345,14 +339,10 @@ interface LiveTurn {
   /** Set once the turn ended for the harness: later events of its submission are ignored. */
   closed: boolean;
   emit(item: ItemInput): void;
-  settle(result: Settlement): void;
-  settled: Promise<Settlement>;
 }
-type Settlement = { outcome: string; error?: { message?: string } };
 
-/** Live turns by agent session (the Flue instance id), and by Flue submission. */
+/** Live turns by agent session (the Flue instance id). */
 const LIVE = new Map<string, LiveTurn>();
-const BY_SUBMISSION = new Map<string, LiveTurn>();
 
 /**
  * The items of one message of Flue's loop; `secrets` by tool call id. An answer's metered usage
@@ -395,39 +385,44 @@ function* itemsOf(
   }
 }
 
-// Flue's live events of every turn of this isolate, routed to their turn by submission: the
-// messages of the loop become items as each one ends, and the settlement ends the turn.
-observe((event) => {
-  const o = event as unknown as {
-    type: string;
-    submissionId?: string;
-    taskId?: string;
-    harness?: string;
-    message?: Message;
-    outcome?: string;
-    error?: { message?: string };
-  };
-  const live = o.submissionId ? BY_SUBMISSION.get(o.submissionId) : undefined;
-  if (!live) return;
-  if (o.type === "submission_settled") {
-    live.settle({ outcome: String(o.outcome), ...(o.error ? { error: o.error } : {}) });
-    return;
-  }
-  // Only the agent's own conversation: no delegated task, no lifecycle-hook harness.
-  if (o.type !== "message_end" || o.taskId || (o.harness && o.harness !== "default")) return;
-  const m = o.message;
-  if (!m || (m.role !== "assistant" && m.role !== "toolResult")) return;
-  const answer = m.role === "assistant" ? live.answers.shift() : undefined;
+/** An answer of the turn's loop, reported as items before its tool calls run. */
+function answered(live: LiveTurn, m: Message) {
+  const answer = live.answers.shift();
   if (answer?.skip) return;
+  live.calls = (Array.isArray(m.content) ? m.content : [])
+    .filter((p) => p.type === "toolCall")
+    .map((p) => String(p.id));
+  live.results.clear();
   for (const item of itemsOf(m, live.secrets, answer?.usage)) live.emit(item);
-});
+}
+
+/** A tool call's result, reported in the order the model made the calls. */
+function resulted(live: LiveTurn, m: Message) {
+  live.results.set(String(m.toolCallId), m);
+  for (let id = live.calls[0]; id !== undefined; id = live.calls[0]) {
+    const next = live.results.get(id);
+    if (!next) return;
+    live.calls.shift();
+    live.results.delete(id);
+    for (const item of itemsOf(next, live.secrets)) live.emit(item);
+  }
+}
+
+/** A result's text as the model reads it: its output, then what the Harness said of it. */
+const resultText = (result: ToolExecutionResult) =>
+  [
+    textOf(result.output as Message["content"]),
+    ...(result.diagnostics ?? []).map((d) => String((d as { message?: string }).message ?? "")),
+  ]
+    .filter(Boolean)
+    .join("\n");
 
 /**
  * Flue's system messages folded into one: the agent's composed prompt (instructions, AGENTS.md,
  * the skills catalog, the working directory) and the tools it holds now, minus those the harness
  * withholds.
  */
-function systemOf(messages: Message[]): SystemMessage[] {
+function systemOf(messages: Message[], turn: FlueTurn): SystemMessage[] {
   const systems = messages.filter((m) => m.role === "system") as unknown as SystemMessage[];
   const [lead, ...rest] = systems;
   if (!lead) return [];
@@ -446,7 +441,7 @@ function systemOf(messages: Message[]): SystemMessage[] {
     for (const t of m.toolsAdded ?? []) tools.set(t.name, t);
   }
   void rest;
-  const offered = [...tools.values()].filter((t) => !WITHHELD_TOOLS.has(t.name));
+  const offered = [...tools.values()].filter((t) => isOffered(turn, t.name));
   return [
     {
       role: "system",
@@ -496,25 +491,6 @@ function* replay(message: ModelMessage): Generator<Record<string, unknown>> {
   else yield { type: "done", reason: message.stopReason, message };
 }
 
-/** The model the loop believes it talks to: the gateway answers with the real one. */
-function gatewayModel(session: string) {
-  return {
-    id: session,
-    name: "gateway",
-    api: PROVIDER,
-    provider: PROVIDER,
-    baseUrl: "gateway:",
-    headers: {},
-    input: ["text", "image"],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    reasoning: false,
-    // Unknown here (the gateway picks the model), and 0 keeps Flue's overflow recovery from
-    // compacting on an answer's token count: the harness compacts, Flue never does.
-    contextWindow: 0,
-    maxTokens: 4096,
-  };
-}
-
 /**
  * One model call of a turn's loop: one gateway request with the harness's context. Steered
  * messages join here (the loop's next step); a turn waiting on an approval asks no model.
@@ -550,7 +526,7 @@ function gatewayStream(model: { id: string }, context: { messages: Message[] }, 
     ].map((item) => ({ type: "item", item: item as unknown as Item }) as ContextEntry),
   ];
   const messages = [
-    ...systemOf(context.messages),
+    ...systemOf(context.messages, turn),
     // Earlier answers are replayed as the gateway's: it may have served several models.
     ...contextMessages(entries, {
       api: "openai-completions",
@@ -618,12 +594,17 @@ function gatewayStream(model: { id: string }, context: { messages: Message[] }, 
 }
 
 setProvider(
-  createProvider({
-    id: PROVIDER,
-    auth: { apiKey: { name: "model gateway", resolve: async () => ({ auth: {} }) } },
-    models: [],
-    api: { stream: gatewayStream as never, streamSimple: gatewayStream as never },
-  } as never) as never,
+  Object.assign(
+    createProvider({
+      id: PROVIDER,
+      auth: { apiKey: { name: "model gateway", resolve: async () => ({ auth: {} }) } },
+      models: [],
+      api: { stream: gatewayStream as never, streamSimple: gatewayStream as never },
+    } as never),
+    // A session's model is `harness-gateway/<session id>`: its size is unknown here (the gateway
+    // picks the model), and Flue takes no part in compaction: the harness compacts.
+    { [DYNAMIC_MODELS]: { api: PROVIDER, baseUrl: "gateway:" } },
+  ) as never,
 );
 
 /** A FilesApi that is always the running turn's file view of the session. */
@@ -638,120 +619,140 @@ function liveFiles(session: string): FilesApi {
   });
 }
 
-type AgentToolResult = {
-  content: { type: string; text?: string }[];
-  details: unknown;
-  isError?: boolean;
-  terminate?: boolean;
-};
-type AgentTool = {
-  name: string;
-  execute(
-    id: string,
-    params: unknown,
-    signal?: AbortSignal,
-    onUpdate?: unknown,
-  ): Promise<AgentToolResult>;
-};
+const failure = (e: unknown): ToolExecutionResult => ({
+  output: [{ type: "text", text: String((e as Error)?.message ?? e) }],
+  isError: true,
+});
 
 /**
- * A tool whose call may leave the turn waiting on an approval: the turn then ends after the batch
- * (every result of a waiting turn terminates), and the waiting call's result is an error the
- * model would see.
+ * One tool of a turn as the loop runs it. Every call is admitted first by the limits on tool calls
+ * (#179): a refused call is not run, and its refusal is the call's error result (a limit that asks
+ * also leaves the turn waiting on the user's approval). While the turn waits on an approval every
+ * result ends the round, and with it the turn. Each call is a span of the turn's trace, with ids
+ * and outcomes only (#182).
  */
-function approvalAware(tool: AgentTool, waiting: () => boolean): AgentTool {
+function turnTool(tool: ToolRegistration, live: LiveTurn): ToolRegistration {
+  const { turn } = live;
+  const execute = async (args: never, api: ToolExecutionApi, context: Context) => {
+    const refused = await turn.admitTool?.(tool.name, (args ?? {}) as Record<string, unknown>);
+    if (refused !== undefined) throw new Error(refused);
+    return (await tool.execute(args, api, context)) as ToolExecutionResult;
+  };
+  const telemetry = turn.telemetry;
+  const id = turn.turn;
+  const traced: typeof execute =
+    telemetry && id
+      ? (args, api, context) =>
+          telemetry.span(
+            tool.name === MEMORY_TOOL_NAME ? "memory.call" : "tool.call",
+            {
+              "session.id": turn.id,
+              "turn.id": id,
+              "tool.name": tool.name,
+              ...turn.toolAttributes?.(tool.name),
+            },
+            () => execute(args, api, context),
+            { parent: turnTrace(id) },
+          )
+      : execute;
   return {
     ...tool,
-    async execute(id, params, signal, onUpdate) {
-      try {
-        const result = await tool.execute(id, params, signal, onUpdate);
-        return waiting() ? { ...result, terminate: true } : result;
-      } catch (e) {
-        if (!waiting()) throw e;
-        return {
-          content: [{ type: "text", text: String((e as Error)?.message ?? e) }],
-          details: {},
-          isError: true,
-          terminate: true,
-        };
-      }
+    // The harness answers an interrupted turn itself: Pi never runs a call again.
+    replay: "unsafe",
+    async execute(args: never, api: ToolExecutionApi, context: Context) {
+      if (live.closed) return failure("EIO: no turn of this session is running");
+      const result = await traced(args, api, context).catch(failure);
+      return turn.waiting?.()
+        ? { ...result, control: { ...result.control, terminate: true } }
+        : result;
     },
-  };
-}
-
-/**
- * A tool whose every call is admitted first by the limits on tool calls (#179): a refused call is
- * not run, and its refusal is the call's error result (a limit that asks also leaves the turn
- * waiting on the user's approval).
- */
-function admitted(tool: AgentTool, turn: FlueTurn): AgentTool {
-  if (!turn.admitTool) return tool;
-  return {
-    ...tool,
-    async execute(id, params, signal, onUpdate) {
-      const refused = await turn.admitTool?.(tool.name, (params ?? {}) as Record<string, unknown>);
-      if (refused !== undefined) throw new Error(refused);
-      return tool.execute(id, params, signal, onUpdate);
-    },
-  };
+  } as ToolRegistration;
 }
 
 /** The name of the harness's memory tool: its calls are `memory.call` spans. */
 const MEMORY_TOOL_NAME = "memory";
 
-/** A tool whose every call is a span of the turn's trace, with ids and outcomes only (#182). */
-function observed(tool: AgentTool, turn: FlueTurn): AgentTool {
-  const telemetry = turn.telemetry;
-  if (!telemetry || !turn.turn) return tool;
-  const trace = turnTrace(turn.turn);
-  return {
-    ...tool,
-    execute(id, params, signal, onUpdate) {
-      return telemetry.span(
-        tool.name === MEMORY_TOOL_NAME ? "memory.call" : "tool.call",
-        {
-          "session.id": turn.id,
-          "turn.id": turn.turn,
-          "tool.name": tool.name,
-          ...turn.toolAttributes?.(tool.name),
+/** The session's tool set for this turn: the file tools and the host's, as offered. */
+function toolsFor(live: LiveTurn): ToolRegistration[] {
+  const { turn } = live;
+  const hostTools = (turn.tools ?? []).map(
+    (tool) =>
+      ({
+        name: tool.name,
+        label: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+        executionMode: tool.executionMode ?? "sequential",
+        async execute(args: unknown, api: ToolExecutionApi, context: Context) {
+          const result = await tool.execute(
+            (args ?? {}) as Record<string, unknown>,
+            context.abortSignal,
+          );
+          if (result.secrets?.length) live.secrets.set(api.callId, result.secrets);
+          return {
+            output: [{ type: "text", text: result.output }],
+            ...(result.isError ? { isError: true } : {}),
+          };
         },
-        () => tool.execute(id, params, signal, onUpdate),
-        { parent: trace },
-      );
-    },
-  };
+      }) as unknown as ToolRegistration,
+  );
+  return [...TRACER_TOOLS.map((name) => TOOLS.get(name) as ToolRegistration), ...hostTools]
+    .filter((tool) => isOffered(turn, tool.name))
+    .map((tool) => turnTool(tool, live));
 }
 
-/** The session's tool set for this turn: Flue's file tools and the host's, as offered. */
-function toolsFor(session: string, sandbox: unknown): AgentTool[] {
-  const live = LIVE.get(session);
-  if (!live) return [];
-  const { turn } = live;
-  const offered = (name: string) => !turn.allowTools || turn.allowTools.includes(name);
-  const hostTools: AgentTool[] = (turn.tools ?? [])
-    .filter(({ name }) => offered(name))
-    .map(
-      (tool) =>
-        ({
-          name: tool.name,
-          label: tool.name,
-          description: tool.description,
-          parameters: tool.parameters,
-          executionMode: tool.executionMode ?? "sequential",
-          async execute(toolCallId: string, params: unknown, signal?: AbortSignal) {
-            const result = await tool.execute((params ?? {}) as Record<string, unknown>, signal);
-            if (result.secrets?.length) live.secrets.set(toolCallId, result.secrets);
-            if (result.isError) throw new Error(result.output);
-            return { content: [{ type: "text", text: result.output }], details: {} };
-          },
-        }) as AgentTool,
-    );
-  const waiting = () => !!turn.waiting?.();
-  return [
-    ...TRACER_TOOLS.filter(offered).map((name) => TOOLS[name](sandbox as never) as AgentTool),
-    ...hostTools,
-  ].map((tool) => observed(approvalAware(admitted(tool, turn), waiting), turn));
-}
+/** Whether the model may be offered a file or host tool (Flue's `activate_skill` is neither). */
+const isOffered = (turn: FlueTurn, name: string) => {
+  if (WITHHELD_TOOLS.has(name)) return false;
+  const ours = TOOLS.has(name) || (turn.tools ?? []).some((t) => t.name === name);
+  return !ours || !turn.allowTools || turn.allowTools.includes(name);
+};
+
+/**
+ * The harness's part of Flue's loop, as one Pi extension: the turn's tools (in place of Flue's own
+ * of the same names), its gate, and the items it reports. With no running turn (an object restarted
+ * in the middle of one) nothing runs: the harness ended that turn.
+ */
+const harnessExtension = (session: string) => {
+  const running = () => {
+    const live = LIVE.get(session);
+    return live && !live.closed ? live : undefined;
+  };
+  const live = running();
+  return defineExtension({
+    name: "statewalker:harness",
+    tools: live ? toolsFor(live) : [],
+    hooks: [
+      hook(GenerationTask, {
+        afterResponse(message) {
+          const live = running();
+          if (live) answered(live, message as unknown as Message);
+        },
+      }),
+      hook(ToolTask, {
+        beforeTool(call) {
+          const live = running();
+          if (!live) return { block: "EIO: no turn of this session is running" };
+          if (!isOffered(live.turn, call.name))
+            return { block: `EACCES: ${call.name} is not offered to this session` };
+          return undefined;
+        },
+        afterTool(call, result) {
+          const live = running();
+          if (live)
+            resulted(live, {
+              role: "toolResult",
+              toolCallId: call.id,
+              toolName: call.name,
+              content: resultText(result),
+              isError: !!result.isError,
+            });
+          return undefined;
+        },
+      }),
+    ],
+  });
+};
 
 /** Latin-1 bytes (the shell's stdin) as UTF-8 text. */
 const utf8 = (latin1: string) =>
@@ -761,8 +762,7 @@ const utf8 = (latin1: string) =>
  * The `bash` tool's commands that run on an executor (#142): each asks the running turn's host,
  * and a refusal is the command's error (ENOSYS: 127, as a missing command; others: 126).
  */
-function codeCommands(session: string) {
-  const commands = LIVE.get(session)?.turn.exec?.commands ?? [];
+function codeCommands(session: string, commands: readonly string[]) {
   return commands.map((name) =>
     defineCommand(name, async (args, ctx) => {
       const exec = LIVE.get(session)?.turn.exec;
@@ -797,26 +797,25 @@ function HarnessAgent(props: { id: string }) {
   const session = props.id;
   const live = LIVE.get(session);
   const project = live?.turn.project ?? "";
-  useModel(`${PROVIDER}/${session}`, { compaction: false });
+  // The gateway falls back and the harness reports a failure: Flue never asks again.
+  useModel(`${PROVIDER}/${session}`, { compaction: false, retry: { enabled: false } });
+  const commands = live?.turn.exec?.commands ?? [];
+  const network = !!live?.turn.exec?.fetch;
   useSandbox(
-    {
-      createSandbox: ({ id }: { id: string }) =>
-        flueBash(
-          () =>
-            new Bash({
-              fs: new FilesFs(liveFiles(session)) as never,
-              cwd: `/${project}`,
-              customCommands: codeCommands(session),
-              // curl and wget, over the egress gateway (no network of the agent's own).
-              ...(LIVE.get(session)?.turn.exec?.fetch
-                ? { fetch: shellFetch(session) as never }
-                : {}),
-            }) as never,
-        ).createSandbox({ id }),
-      tools: (sandbox: unknown) => toolsFor(session, sandbox),
-    } as never,
-    { cwd: `/${project}` },
+    () =>
+      flueBash(
+        () =>
+          new Bash({
+            fs: new FilesFs(liveFiles(session)) as never,
+            cwd: `/${project}`,
+            customCommands: codeCommands(session, commands),
+            // curl and wget, over the egress gateway (no network of the agent's own).
+            ...(network ? { fetch: shellFetch(session) as never } : {}),
+          }) as never,
+      ),
+    [project, commands.join(" "), network],
   );
+  useExtension(harnessExtension(session));
   // The skills of the `.agents/` view, as Flue skills (its catalog, `activate_skill`).
   for (const skill of live?.skills ?? []) useSkill(skill as never);
   // A message steered while the model answered its last step continues the turn: Flue runs one
@@ -835,130 +834,93 @@ function HarnessAgent(props: { id: string }) {
     .join("\n\n");
 }
 HarnessAgent.agentName = AGENT;
-// A turn runs once: an interrupted attempt fails the turn, it is never run again behind the
-// harness. A turn may wait long on its tools (a sub-agent's turn): a day before Flue gives up.
-HarnessAgent.durability = { maxAttempts: 1, timeoutMs: 86_400_000 };
 
-registerFlueAgents([{ identity: AGENT, agent: HarnessAgent as never }] as never);
+/** The tables of Pi Durable, Flue 3's store, in a session's SQLite. */
+const PI_TABLES =
+  "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'pi\\_%' ESCAPE '\\'";
+/** Those, and the tables a session of Flue 2 left (`flue_`). */
+export const FLUE_TABLES = `${PI_TABLES} UNION SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'flue\\_%' ESCAPE '\\'`;
 
-/** What Flue needs of the Durable Object it runs in. */
-export interface FlueHostState {
-  readonly id: { toString(): string };
-  readonly storage: {
-    readonly sql: unknown;
-    transactionSync<T>(closure: () => T): T;
-    getAlarm(): Promise<number | null> | number | null;
-    setAlarm(at: number): Promise<void> | void;
-  };
-  waitUntil?(promise: Promise<unknown>): void;
-}
-
-/** The DO a session's Flue coordinator lives on: Flue's structural agent base. */
-interface Instance {
-  readonly name: string;
-  readonly env: Record<string, unknown>;
-  readonly ctx: FlueHostState;
-  schedule(delay: number, callback: string, payload: undefined, options: unknown): Promise<unknown>;
-  runFiber(
-    name: string,
-    callback: (ctx: { stash(snapshot: unknown): void }) => Promise<void>,
-  ): Promise<void>;
-}
-
-const WAKE = "__flueWakeAgentSubmissions";
-
-const runtime = createCloudflareAgentRuntime({
-  agents: [{ name: AGENT, agent: HarnessAgent as never }],
-  createContext: ({ instance, agentName, request, submissionId }) =>
-    createFlueContext({
-      id: instance.name,
-      agentName,
-      env: instance.env ?? {},
-      req: request,
-      ...(submissionId ? { submissionId } : {}),
-      agentConfig: {
-        // The session's model is the gateway: `harness-gateway/<session id>`.
-        resolveModel: (specifier: string) =>
-          specifier.startsWith(`${PROVIDER}/`)
-            ? gatewayModel(specifier.slice(PROVIDER.length + 1))
-            : resolveModel(specifier),
-      } as never,
-    }),
-  runWithInstanceContext: (instance, _agentName, callback) =>
-    runWithCloudflareContext(
-      {
-        env: instance.env,
-        storage: instance.ctx.storage,
-        durableObjectIdentity: {
-          bindingName: "AGENT",
-          className: "AgentSession",
-          name: instance.name,
-          id: instance.ctx.id.toString(),
-        },
-      } as never,
-      callback,
-    ),
-});
-
-// The harness never addresses Flue agents from outside their DO (no dispatch, no Flue routes).
-configureFlueRuntime({
-  target: "cloudflare",
-  dispatchQueue: {
-    enqueue: async () => {
-      throw new Error("[harness] Flue dispatch is not used");
-    },
-  },
-  routeAgentRequest: async () => null,
-  instanceInfo: async () => null,
-} as never);
+/** The session object being built: its `PiHarness` is made inside the same constructor call. */
+let building: SessionHost | undefined;
+const HARNESSES = new WeakMap<object, SessionPi>();
 
 /**
- * One agent session's Flue session, hosted by the session's Durable Object: its coordinator over
- * the DO's SQLite, woken from the DO's alarm. `run` submits one turn as one Flue message.
+ * Flue's `PiHarness`, kept by the session object it runs on. A session with no stored loop (new,
+ * remote, or purged) has nothing to resume, so neither the object's start nor a wake left from
+ * before a purge opens one: only a turn does.
  */
-export class FlueSession {
-  readonly #instance: Instance;
-  /** Skills read from the view, by folder: a session's definitions are pinned, so never stale. */
-  readonly #skillCache = new Map<string, unknown>();
-  #started?: Promise<void>;
+class SessionPi extends PiHarness {
+  /** Set while the session's loop is being dropped. */
+  purging = false;
 
-  constructor(options: { state: FlueHostState; env: unknown; session: string }) {
-    const { state, session } = options;
-    const prepared = runtime.prepare({
-      storage: state.storage as never,
-      className: "AgentSession",
-      agentName: AGENT,
-    });
-    const instance: Instance = {
-      name: session,
-      env: (options.env ?? {}) as Record<string, unknown>,
-      ctx: state,
-      schedule: async (delay, callback) => {
-        if (callback !== WAKE) throw new Error(`[harness] unknown Flue schedule "${callback}"`);
-        if (delay <= 0) {
-          const wake = Promise.resolve()
-            .then(() => runtime.drainSubmissions(instance as never))
-            .catch((e) => console.error("[harness] Flue wake failed", e));
-          state.waitUntil?.(wake);
-          return;
-        }
-        const at = Date.now() + delay * 1000;
-        const current = await state.storage.getAlarm();
-        if (current == null || current > at) await state.storage.setAlarm(at);
-      },
-      runFiber: (_name, callback) => {
-        const running = callback({ stash() {} });
-        state.waitUntil?.(running.catch(() => {}));
-        return running;
-      },
-    };
-    this.#instance = instance;
-    runtime.attach(instance as never, prepared);
+  constructor(options: ConstructorParameters<typeof PiHarness>[0]) {
+    super(options);
+    if (building) HARNESSES.set(building, this);
+    building = undefined;
   }
 
-  #start(): Promise<void> {
-    this.#started ??= runtime.onStart(this.#instance as never, () => undefined);
-    return this.#started;
+  get #stored(): boolean {
+    return !this.purging && this.lifecycle.storage.sql.exec(PI_TABLES).toArray().length > 0;
+  }
+
+  override async onStart(context: Parameters<PiHarness["onStart"]>[0]) {
+    if (this.#stored) await super.onStart(context);
+  }
+
+  override async onJob(context: Parameters<PiHarness["onJob"]>[0]) {
+    if (this.#stored) return super.onJob(context);
+  }
+}
+
+/**
+ * The base of an agent session's Durable Object: the Agents SDK's `Agent`, on which `hostFlue` puts
+ * Flue's agent class. Its alarm is the SDK's: whatever the session waits for is a schedule.
+ */
+export abstract class SessionHost<Env extends Cloudflare.Env = Cloudflare.Env> extends Agent<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    building = this as unknown as SessionHost;
+  }
+}
+
+/** The session's Durable Object class with Flue on it: one object holds the session and its loop. */
+export function hostFlue<T extends new (ctx: DurableObjectState, env: never) => SessionHost<never>>(
+  Base: T,
+): T {
+  return createFlueAgentClass({
+    Agent: Base as never,
+    PiHarness: SessionPi as never,
+    agent: HarnessAgent as never,
+    agentName: AGENT,
+    className: "AgentSession",
+  }) as unknown as T;
+}
+
+/**
+ * One agent session's Flue session, on the session's own Durable Object. `run` submits one turn as
+ * one Flue message.
+ */
+export class FlueSession {
+  readonly #host: SessionHost;
+  readonly #session: string;
+  /** Skills read from the view, by folder: a session's definitions are pinned, so never stale. */
+  readonly #skillCache = new Map<string, unknown>();
+
+  constructor(options: { host: object; session: string }) {
+    this.#host = options.host as SessionHost;
+    this.#session = options.session;
+  }
+
+  get #pi(): SessionPi {
+    const pi = HARNESSES.get(this.#host);
+    if (!pi) throw new Error("[harness] the session's class is not hosted by hostFlue()");
+    return pi;
+  }
+
+  /** Closes the loop's harness; its stored state is untouched, and the next turn opens it again. */
+  async close(): Promise<void> {
+    await this.#pi.dispose();
   }
 
   /**
@@ -1012,14 +974,6 @@ export class FlueSession {
     return skills;
   }
 
-  /** The DO's alarm: Flue's heartbeat over unsettled submissions. */
-  async alarm(): Promise<void> {
-    await this.#start();
-    await runtime.onAlarm(this.#instance as never, () =>
-      runtime.drainSubmissions(this.#instance as never),
-    );
-  }
-
   /**
    * Runs one turn as one Flue submission, reporting its items as each message of the loop ends,
    * after the user's message. Aborting the signal aborts the submission; steering joins it at its
@@ -1028,17 +982,15 @@ export class FlueSession {
   async run(turn: FlueTurn, emit: (item: ItemInput) => void): Promise<TurnOutcome> {
     const outcome: TurnOutcome = turn.model ? { model: turn.model } : {};
     if (turn.signal?.aborted) return outcome;
-    await this.#start();
-    const session = this.#instance.name;
-    const submission = turn.turn ?? `${session}.tu-${crypto.randomUUID()}`;
-    let settle: (result: Settlement) => void = () => {};
+    const session = this.#session;
     const live: LiveTurn = {
       turn,
-      submission,
       items: [],
       steers: [],
       skills: [],
       answers: [],
+      calls: [],
+      results: new Map(),
       secrets: new Map(),
       outcome,
       requests: 0,
@@ -1048,14 +1000,8 @@ export class FlueSession {
         live.items.push(item);
         emit(item);
       },
-      settle: (result) => settle(result),
-      settled: new Promise<Settlement>((resolve) => {
-        settle = resolve;
-      }),
     };
     live.skills = await this.#skills(turn);
-    LIVE.set(session, live);
-    BY_SUBMISSION.set(submission, live);
     turn.onSteer?.((steer) => {
       if (!live.closed) live.steers.push(steer);
     });
@@ -1065,50 +1011,76 @@ export class FlueSession {
       turn.signal?.addEventListener("abort", onAbort, { once: true });
     });
     try {
-      const admitted = await runtime.onRequest(
-        this.#instance as never,
-        new Request("https://flue.invalid/__flue/internal/dispatch", {
+      // What an earlier turn left running (its object restarted, or it did not stop in time): the
+      // harness ended that turn, so its loop ends before this one starts.
+      await this.#endLeftovers(await this.#pi.pi());
+      LIVE.set(session, live);
+      // Through the object's own `fetch`: Flue's context, startup and keep-alive hold as for any
+      // delivery, and nothing leaves the object.
+      const admitted = await this.#host.fetch(
+        new Request("https://flue.instance/", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            submissionId: submission,
-            agent: AGENT,
-            id: session,
             message: { kind: "user", body: turn.content },
-            acceptedAt: new Date().toISOString(),
+            requestId: turn.turn ?? crypto.randomUUID(),
           }),
         }),
       );
-      if (!admitted?.ok)
+      if (!admitted.ok)
         throw new Error(
-          `EIO: Flue did not admit the turn (${admitted?.status}): ${await admitted?.text()}`,
+          `EIO: Flue did not admit the turn (${admitted.status}): ${await admitted.text()}`,
         );
-      const result = await Promise.race([live.settled, aborted]);
+      const { submissionId } = (await admitted.json()) as { submissionId: number };
+      const harness = await this.#pi.pi();
+      const submission = await harness.submission(submissionId as never, BACKGROUND_CONTEXT);
+      if (!submission) throw new Error("EIO: Flue lost the turn");
+      const settled = submission.wait(BACKGROUND_CONTEXT);
+      const result = await Promise.race([settled, aborted]);
+      live.closed = true;
       if (!result) {
-        // Cancelled or interrupted: Flue aborts the submission; the turn keeps what it reported.
-        live.closed = true;
-        await runtime.onRequest(
-          this.#instance as never,
-          new Request(`https://flue.invalid/agents/${AGENT}/${encodeURIComponent(session)}/abort`, {
-            method: "POST",
-          }),
-        );
+        // Cancelled or interrupted: the loop stops; the turn keeps what it reported.
+        settled.catch(() => {});
         await Promise.race([
-          live.settled,
+          this.#endLeftovers(harness),
           new Promise((resolve) => setTimeout(resolve, ABORT_GRACE_MS)),
         ]);
         return outcome;
       }
-      live.closed = true;
       if (live.failure) throw new Error(live.failure);
-      if (result.outcome !== "completed" && !turn.signal?.aborted)
-        throw new Error(`EIO: the turn failed: ${result.error?.message ?? result.outcome}`);
+      if (result.status !== "done" && !turn.signal?.aborted)
+        throw new Error(
+          `EIO: the turn failed: ${(result as { reason?: string }).reason ?? result.status}`,
+        );
       return outcome;
     } finally {
       live.closed = true;
       turn.signal?.removeEventListener("abort", onAbort);
       if (LIVE.get(session) === live) LIVE.delete(session);
-      BY_SUBMISSION.delete(submission);
+    }
+  }
+
+  /** Aborts whatever the loop still runs or has queued, and waits for it to end. */
+  async #endLeftovers(harness: Harness): Promise<void> {
+    const { tasks, submissions } = await harness.inspect(BACKGROUND_CONTEXT);
+    if (tasks.length === 0 && submissions.length === 0) return;
+    const root = await harness.root(BACKGROUND_CONTEXT);
+    await root.abort(BACKGROUND_CONTEXT);
+  }
+
+  /**
+   * Drops Flue's state of the session from its object's SQLite (its conversation, tasks and
+   * submissions, and what Flue 2 left), whether or not a turn ran in this incarnation.
+   */
+  async purge(sql: SqlStorage): Promise<void> {
+    const pi = this.#pi;
+    pi.purging = true;
+    try {
+      await pi.dispose();
+      for (const { name } of sql.exec<{ name: string }>(FLUE_TABLES).toArray())
+        sql.exec(`DROP TABLE IF EXISTS "${name}"`);
+    } finally {
+      pi.purging = false;
     }
   }
 }
@@ -1121,32 +1093,22 @@ async function readSkill(files: FilesApi, dir: string, name: string): Promise<un
   if (!(await files.exists(`${dir}/SKILL.md`))) return undefined;
   const text = new TextDecoder().decode(await readFile(files, `${dir}/SKILL.md`));
   const parsed = parseSkillMarkdown(text, { directoryName: name, path: `${dir}/SKILL.md` });
-  const resources: Record<string, Uint8Array> = {};
+  const resources: Record<string, string> = {};
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
   for await (const e of files.list(dir, { recursive: true }))
     if (e.kind === "file" && e.path !== `${dir}/SKILL.md`)
-      resources[e.path.slice(dir.length + 1)] = await readFile(files, e.path);
+      try {
+        resources[e.path.slice(dir.length + 1)] = utf8.decode(await readFile(files, e.path));
+      } catch (err) {
+        // Flue's skills hold text only; the agent still reads the file itself in its view.
+        if (!(err instanceof TypeError)) throw err;
+      }
   return defineSkill({
     name: parsed.name,
     description: parsed.description,
     instructions: parsed.body.trim() || parsed.description,
-    ...(parsed.license ? { license: parsed.license } : {}),
     ...(Object.keys(resources).length ? { files: resources } : {}),
   });
-}
-
-/**
- * Drops Flue's state of an agent session from its DO's SQLite (its conversation, submissions and
- * attachments), whether or not the DO built its Flue session in this incarnation.
- */
-export function purgeFlue(sql: {
-  exec(query: string, ...args: unknown[]): { toArray(): unknown[] };
-}) {
-  const tables = sql
-    .exec(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'flue\\_%' ESCAPE '\\'",
-    )
-    .toArray() as { name: string }[];
-  for (const { name } of tables) if (name !== "flue_meta") sql.exec(`DELETE FROM "${name}"`);
 }
 
 /**

@@ -36,14 +36,23 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@earendil-works/chord": "catalog:",
     "@earendil-works/pi-ai": "catalog:",
+    "@earendil-works/pi-durable": "catalog:",
+    "@earendil-works/pi-schema": "catalog:",
     "@flue/runtime": "catalog:",
+    "@modelcontextprotocol/client": "catalog:",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
     "@statewalker/ai-environment": "workspace:^",
     "@statewalker/ai-sessions": "workspace:^",
     "@statewalker/webrun-files": "catalog:",
-    "just-bash": "catalog:"
+    "agents": "catalog:",
+    "just-bash": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
     "@types/node": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",

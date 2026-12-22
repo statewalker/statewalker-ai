@@ -110,7 +110,7 @@ function sessionApi(env: Env, token: string) {
         purge: () => agent.purge(),
         answer: (approval, answer) => agent.answer(approval, answer),
         answerRevert: (approval, answer) => agent.answerRevert(approval, answer),
-        mcp: (message) => agent.mcp(message),
+        mcp: (message) => agent.mcpMessage(message),
         limits: () => agent.limits(),
         usage: () => agent.usage(),
         ownLimits: (limits) => agent.ownLimits(limits),

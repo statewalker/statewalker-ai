@@ -9,7 +9,6 @@
 // (statewalker/statewalker-root#131) by a summarizer on the same model, tuned by the deployment's
 // COMPACTION var; each turn starts from the shaped context.
 
-import { DurableObject } from "cloudflare:workers";
 import { approvalId, codedError, codeOf, settleAsk } from "@statewalker/ai-access";
 import { sha256, TOOL_EXTENSION, type ToolDefinition } from "@statewalker/ai-definitions";
 import {
@@ -44,10 +43,12 @@ import {
   type CodePort,
   type CodeRun,
   completeWith,
+  FLUE_TABLES,
   FlueSession,
   type HostTool,
+  hostFlue,
   type ModelPort,
-  purgeFlue,
+  SessionHost,
   TRACER_TOOLS,
 } from "@statewalker/ai-flue";
 import { primingOf } from "@statewalker/ai-memory";
@@ -287,7 +288,7 @@ function runOutput(r: { stdout: string; stderr: string; exitCode: number }) {
 
 /** The meter of native tool scripts' isolate time (statewalker/statewalker-root#130). */
 const ISOLATE_METER = "executor_cpu_ms:isolate";
-export class AgentSession extends DurableObject<Env> {
+class AgentSessionObject extends SessionHost<Env> {
   readonly #core: AgentSessionCore;
   /** The session level's limits and counters (statewalker/statewalker-root#179). */
   readonly #limits: SessionLimits;
@@ -306,7 +307,7 @@ export class AgentSession extends DurableObject<Env> {
 
   /** The session's Flue session on this DO (the Flue instance id is the session's id). */
   #flueOf(session: string): FlueSession {
-    this.#flue ??= new FlueSession({ state: this.ctx, env: this.env, session });
+    this.#flue ??= new FlueSession({ host: this, session });
     return this.#flue;
   }
 
@@ -489,7 +490,7 @@ export class AgentSession extends DurableObject<Env> {
    * lists and calls exactly the tools the session's model is offered, re-read at every message.
    * A call the mode asks about is refused with the approval it waits on.
    */
-  async mcp(message: McpMessage) {
+  async mcpMessage(message: McpMessage) {
     const config = this.#core.config();
     if (!config) throw new Error("ENOENT: no such agent session");
     // A remote session is offered none of our tools (#144).
@@ -1746,21 +1747,20 @@ export class AgentSession extends DurableObject<Env> {
     this.#remote.purge();
     this.ctx.storage.sql.exec("DROP TABLE IF EXISTS memory_primes");
     // Flue's tables go too, whether or not this instance built its Flue session.
-    purgeFlue(this.ctx.storage.sql);
+    await this.#flueOf(String(this.ctx.id.name)).purge(this.ctx.storage.sql);
   }
 
   /**
    * The rows of Flue's tables in this DO, by table (test-only admin route). With `forget`, the DO
    * first drops its in-memory Flue session, as a fresh instance has none.
    */
-  flueStorage(forget: boolean): Record<string, number> {
-    if (forget) this.#flue = undefined;
+  async flueStorage(forget: boolean): Promise<Record<string, number>> {
+    if (forget) {
+      await this.#flue?.close();
+      this.#flue = undefined;
+    }
     const sql = this.ctx.storage.sql;
-    const tables = sql
-      .exec<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'flue\\_%' ESCAPE '\\'",
-      )
-      .toArray();
+    const tables = sql.exec<{ name: string }>(FLUE_TABLES).toArray();
     return Object.fromEntries(
       tables.map(({ name }) => [
         name,
@@ -1770,31 +1770,24 @@ export class AgentSession extends DurableObject<Env> {
   }
 
   /**
-   * The DO's alarm, shared: approvals that expired continue their turns
-   * (statewalker/statewalker-root#214), then Flue's heartbeat over the session's unsettled
-   * submissions; the next expiry is armed again after.
+   * The session's own schedule: approvals that expired continue their turns
+   * (statewalker/statewalker-root#214), and a remote session's polls run (#144); the next expiry is
+   * scheduled again after. Flue's work has its own jobs on the same alarm (the Agents SDK's).
    */
-  async alarm() {
-    const config = this.#core.config();
-    if (!config) return;
+  async sessionAlarm() {
+    if (!this.#core.config()) return;
     const next = await this.#core.expire();
-    // A remote session's polls run on the alarm (#144).
     for (const wake of [...this.#ticks]) wake();
-    if (config.run?.remote) {
-      if (next !== undefined) await this.#arm(next);
-      return;
-    }
-    try {
-      await this.#flueOf(config.id).alarm();
-    } finally {
-      if (next !== undefined) await this.#arm(next);
-    }
+    if (next !== undefined) await this.#arm(next);
   }
 
-  /** Sets the DO's alarm to `at`, unless one is set sooner (Flue's heartbeat shares it). */
+  /** Schedules `sessionAlarm` at `at`, unless it is due sooner. The SDK's schedules are in seconds. */
   async #arm(at: number): Promise<void> {
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null || current > at) await this.ctx.storage.setAlarm(at);
+    const due = Math.ceil(at / 1000);
+    const own = this.getSchedules().filter((s) => s.callback === "sessionAlarm");
+    if (own.some((s) => s.time <= due && s.time * 1000 > Date.now())) return;
+    await this.schedule(new Date(due * 1000), "sessionAlarm");
+    for (const s of own) if (s.time > due) await this.cancelSchedule(s.id);
   }
 
   /**
@@ -1970,3 +1963,15 @@ export class AgentSession extends DurableObject<Env> {
     return op === "query" ? { rows } : {};
   }
 }
+
+/** The agent session's Durable Object: the session, with Flue's loop on the same object. */
+export const AgentSession = hostFlue(AgentSessionObject as never) as unknown as new (
+  ctx: DurableObjectState,
+  env: Env,
+) => AgentSession;
+/** What the harness's other objects call: the session's own methods, never the SDK's. */
+export type AgentSession = Pick<
+  AgentSessionObject,
+  Exclude<keyof AgentSessionObject, keyof SessionHost>
+> &
+  Rpc.DurableObjectBranded;
