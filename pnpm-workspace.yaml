@@ -6,11 +6,19 @@ catalog:
   "@biomejs/biome": ^2.5.15
   "@changesets/cli": "^3.0.3"
   "@cloudflare/workers-types": ^5.20261107.1
-  # ~1.4: pi-ai 1.5.0 dropped the `Type` export that @flue/runtime 2.3 imports.
-  "@earendil-works/pi-agent-core": ~1.4.0
-  "@earendil-works/pi-ai": ~1.4.0
-  # Exact: the harness hosts Flue through its internal runtime APIs (statewalker/statewalker-root#128).
-  "@flue/runtime": 2.3.0
+  # Exact, and together: the versions @flue/runtime 3.0.0-beta.4 is built on.
+  "@earendil-works/chord": 1.8.0
+  "@earendil-works/pi-ai": 1.8.0
+  "@earendil-works/pi-durable": 1.8.0
+  "@earendil-works/pi-schema": 1.8.0
+  # Exact: the harness hosts Flue through its internal class factory (statewalker/statewalker-root#128).
+  "@flue/runtime": 3.0.0-beta.4
+  # The Agents SDK: the base class of the session's Durable Object, and Pi's harness on it.
+  agents: 0.35.1
+  # Peers of the Agents SDK and Flue, at the versions they ask for.
+  "@modelcontextprotocol/client": 2.4.0
+  "@modelcontextprotocol/sdk": 1.32.2
+  "@modelcontextprotocol/server": 2.4.0
   # The in-process CellB host the conformance suite runs deployments on; esbuild is its peer.
   "@statewalker/cellb": 0.8.8
   # The task queue: tasks, subscriptions, leases, inboxes, the Processor contract (statewalker/statewalker-root#406).
@@ -91,12 +99,7 @@ catalogs:
     esbuild-wasm: ^0.28.0
 
 overrides:
-  # @flue/runtime asks for pi-ai ^1.1.0; 1.5 breaks it (see the catalog).
-  "@earendil-works/pi-ai": ~1.4.0
-  "@earendil-works/pi-agent-core": ~1.4.0
   # Security fixes for transitive dependencies whose parents pin a vulnerable version; remove an
   # entry once its parent ships a release with the fixed version.
   # pi-ai → openai pins undici 7.x before the fixes.
   "undici@<7.30.1": ^7.30.1
-  # @flue/runtime pins @modelcontextprotocol/client 2.0.0 (fixed in 2.3.0; the harness uses no MCP yet).
-  "@modelcontextprotocol/client@<2.3.0": ^2.3.0
