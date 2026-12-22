@@ -584,6 +584,10 @@ class AgentSessionObject extends SessionHost<Env> {
       telemetry: telemetryOf(env, "agent"),
       // A remote session's task runs on through a restart: its turn picks it up again.
       resumable: (turn) => this.#remote.resumable(turn),
+      // Ours continues from its items after a restart.
+      continuesTurns: (config) => !config.run?.remote,
+      // The whole turn, an approved action or a compaction before the model included.
+      keepAwake: (run) => this.keepAliveWhile(run),
       // A remote session's items never go to our model, a summarizer's either.
       compacts: (config) => !config.run?.remote,
       compaction: {
@@ -603,6 +607,7 @@ class AgentSessionObject extends SessionHost<Env> {
           turn,
           content,
           continues,
+          restarts,
           model,
           context,
           path,
@@ -682,6 +687,7 @@ class AgentSessionObject extends SessionHost<Env> {
             ...(model ? { requested: model } : {}),
             content,
             ...(continues ? { continues: true } : {}),
+            ...(restarts ? { restarts } : {}),
             context,
             waiting,
             signal,

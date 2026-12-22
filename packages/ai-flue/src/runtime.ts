@@ -12,8 +12,9 @@
 // gateway, with the harness's shaped context (its summaries and items) under Flue's system prompt and
 // tools, so Flue's own history never reaches a model; Flue neither compacts nor retries.
 //
-// Pi would resume a loop its object lost in the middle of a turn. The harness fails that turn, so
-// with no running turn nothing runs, and the next turn ends what was left.
+// Pi would resume a loop its object lost in the middle of a turn. The harness continues that turn
+// itself, from its own items and as a new submission: what the lost loop left is ended first, so no
+// model answer the harness stored is asked for again and no tool call runs twice.
 //
 // A session's own methods run outside Flue's ambient context: nothing here reads
 // `getDurableObjectIdentity()`; the session's id comes with the agent's props.
@@ -65,7 +66,7 @@ import { Agent } from "agents";
 import { PiHarness } from "agents/harness/pi";
 import { Bash, defineCommand } from "just-bash/browser";
 import { contextMessages } from "./context.js";
-import { FilesFs } from "./files-fs.js";
+import { FilesFs, onceOver } from "./files-fs.js";
 import { globTool, grepTool } from "./search-tools.js";
 
 /**
@@ -211,6 +212,8 @@ export interface FlueTurn {
    * the model is shown the context alone, which ends with the answered actions' results.
    */
   continues?: boolean;
+  /** How many restarts the turn continued after: each run of it is a submission of its own. */
+  restarts?: number;
   /**
    * The model context before the user's message, as the harness shaped it (summaries and the
    * items they leave). The harness compacts: Flue's own compaction is off.
@@ -670,7 +673,7 @@ function turnTool(tool: ToolRegistration, live: LiveTurn): ToolRegistration {
       : execute;
   return {
     ...tool,
-    // The harness answers an interrupted turn itself: Pi never runs a call again.
+    // The harness continues a turn a restart cut short itself: Pi never runs a call again.
     replay: "unsafe",
     async execute(args: never, api: ToolExecutionApi, context: Context) {
       if (live.closed) return failure("EIO: no turn of this session is running");
@@ -726,7 +729,7 @@ const isOffered = ({ turn, skills }: LiveTurn, name: string) => {
 /**
  * The harness's part of Flue's loop, as one Pi extension: the turn's tools (in place of Flue's own
  * of the same names), its gate, and the items it reports. With no running turn (an object restarted
- * in the middle of one) nothing runs: the harness ended that turn.
+ * in the middle of one) nothing runs: the harness continues that turn itself.
  */
 const harnessExtension = (session: string) => {
   const running = () => {
@@ -804,6 +807,13 @@ function codeCommands(session: string, commands: readonly string[]) {
 }
 
 /**
+ * Flue's own scan of the workspace (AGENTS.md, CLAUDE.md, the skills), one script for each message:
+ * it tests the same few paths over and over, and each test is a call to the gate. A script this
+ * does not recognise only runs slower, in the session's shell.
+ */
+const WORKSPACE_SCAN = /^m='@@[0-9a-f-]{36}@@'\nput\(\) \{/;
+
+/**
  * The generic agent: its definition is the running turn's (instructions, project, tools). Its
  * sandbox is the session's gated file view; the model is the gateway, with Flue's threshold
  * compaction off (the harness compacts).
@@ -818,16 +828,25 @@ function HarnessAgent(props: { id: string }) {
   const network = !!live?.turn.exec?.fetch;
   useSandbox(
     () =>
-      flueBash(
-        () =>
-          new Bash({
-            fs: new FilesFs(liveFiles(session)) as never,
-            cwd: `/${project}`,
-            customCommands: codeCommands(session, commands),
-            // curl and wget, over the egress gateway (no network of the agent's own).
-            ...(network ? { fetch: shellFetch(session) as never } : {}),
-          }) as never,
-      ),
+      flueBash(() => {
+        const cwd = `/${project}`;
+        const shell = new Bash({
+          fs: new FilesFs(liveFiles(session)) as never,
+          cwd,
+          customCommands: codeCommands(session, commands),
+          // curl and wget, over the egress gateway (no network of the agent's own).
+          ...(network ? { fetch: shellFetch(session) as never } : {}),
+        });
+        return {
+          fs: shell.fs,
+          getCwd: () => shell.getCwd(),
+          exec: (command: string, options?: Parameters<Bash["exec"]>[1]) =>
+            (WORKSPACE_SCAN.test(command)
+              ? new Bash({ fs: new FilesFs(onceOver(liveFiles(session))) as never, cwd })
+              : shell
+            ).exec(command, options),
+        } as never;
+      }),
     [project, commands.join(" "), network],
   );
   useExtension(harnessExtension(session));
@@ -1027,7 +1046,7 @@ export class FlueSession {
     });
     try {
       // What an earlier turn left running (its object restarted, or it did not stop in time): the
-      // harness ended that turn, so its loop ends before this one starts.
+      // harness ended that turn or continues it here, so its loop ends before this one starts.
       await this.#endLeftovers(await this.#pi.pi());
       LIVE.set(session, live);
       // Through the object's own `fetch`: Flue's context, startup and keep-alive hold as for any
@@ -1038,7 +1057,10 @@ export class FlueSession {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             message: { kind: "user", body: turn.content },
-            requestId: turn.turn ?? crypto.randomUUID(),
+            // Flue answers a request id it knows with that submission, which a restart ended.
+            requestId: turn.turn
+              ? `${turn.turn}${turn.restarts ? `.r${turn.restarts}` : ""}`
+              : crypto.randomUUID(),
           }),
         }),
       );

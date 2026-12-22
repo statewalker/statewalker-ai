@@ -102,6 +102,8 @@ export interface TurnRun {
    * answered actions' results.
    */
   continues?: boolean;
+  /** How many restarts of its host the turn continued after, if any (then `continues` is set). */
+  restarts?: number;
   /**
    * The model context before the user's message: the session's top-level summaries and the items
    * no summary covers, with pins and tool-result trimming applied (statewalker/statewalker-root#131).
@@ -398,6 +400,16 @@ function searchableText(item: Item): string {
 /** The note the next turn starts with after a rewind, in `agent_config`. */
 const REWIND_NOTE = "rewind_note";
 
+/** What a running turn keeps for a restart of its host, dropped when it ends. */
+const PROGRESS = ["turn_restarts", "turn_actions", "turn_pending"] as const;
+/** How many restarts a turn continues after: one that takes its host down each time ends. */
+const MAX_RESTARTS = 3;
+/** What the model is told of a call whose result a restart lost: it may have taken effect. */
+const CUT_SHORT =
+  "EINTR: the host restarted before this call's result was stored. It may or may not have taken effect: check before you repeat it.";
+/** Answered actions that only read an outcome kept elsewhere: safe to ask again. */
+const REPEATABLE: readonly string[] = ["agent", "remote", "input"];
+
 /** The event families logged to telemetry (by name and ids only). */
 const LOGGED = new Set(["turn", "approval", "session", "compaction", "summary"]);
 
@@ -420,6 +432,8 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
   readonly #recordApprovals: RecordApprovals;
   readonly #wake: ((at: number) => void) | undefined;
   readonly #resumable: ((turn: string) => boolean) | undefined;
+  readonly #continuesTurns: ((config: AgentSessionConfig) => boolean) | undefined;
+  readonly #keepAwake: (run: () => Promise<void>) => Promise<void>;
   readonly #compacts: ((config: AgentSessionConfig) => boolean) | undefined;
   readonly #cancelApprovals: CancelApprovals | undefined;
   readonly #subAgentAnswered: SubAgentAnswered | undefined;
@@ -465,6 +479,14 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
      * the task up), instead of failing.
      */
     resumable?: (turn: string) => boolean;
+    /**
+     * Whether a turn a host restart cut short continues from its stored items (default: no, it
+     * fails): answers of the model it stored are never asked for again, and a tool call with no
+     * stored result is told to the model as cut short, never run again.
+     */
+    continuesTurns?: (config: AgentSessionConfig) => boolean;
+    /** Runs a turn with its host kept awake, and woken again should it restart meanwhile. */
+    keepAwake?: (run: () => Promise<void>) => Promise<void>;
     /** Whether the session's context is compacted (default: yes); a remote session's never is. */
     compacts?: (config: AgentSessionConfig) => boolean;
     /**
@@ -493,6 +515,8 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     this.#recordApprovals = options.recordApprovals;
     this.#wake = options.wake;
     this.#resumable = options.resumable;
+    this.#continuesTurns = options.continuesTurns;
+    this.#keepAwake = options.keepAwake ?? ((run) => run());
     this.#compacts = options.compacts;
     this.#cancelApprovals = options.cancelApprovals;
     this.#subAgentAnswered = options.subAgentAnswered;
@@ -522,6 +546,10 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
         PRIMARY KEY (turn, session));
       CREATE TABLE IF NOT EXISTS cancelled_approvals (turn TEXT NOT NULL, approval TEXT NOT NULL,
         PRIMARY KEY (turn, approval));
+      CREATE TABLE IF NOT EXISTS turn_restarts (turn TEXT PRIMARY KEY, count INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS turn_actions (turn TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS turn_pending (turn TEXT NOT NULL, approval TEXT NOT NULL,
+        body TEXT NOT NULL, PRIMARY KEY (turn, approval));
       CREATE TABLE IF NOT EXISTS revert_approvals (approval TEXT PRIMARY KEY, scope TEXT NOT NULL,
         created INTEGER NOT NULL);`);
     this.#topics = new TopicStore({ sql: this.#sql, pathTo: (turn) => this.#pathTo(turn) });
@@ -820,6 +848,7 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
       Date.now(),
       id,
     );
+    for (const table of PROGRESS) this.#sql.exec(`DELETE FROM ${table} WHERE turn = ?`, id);
     const span = this.#spans.get(id);
     if (span) {
       this.#spans.delete(id);
@@ -836,12 +865,23 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     if (config) void this.#onTurnEnded?.(config, ended)?.catch(() => {});
   }
 
-  /** Turns a host restart left running end as failed, with the reason. */
+  /**
+   * Turns a host restart left running: queued first again when they can go on (a remote task that
+   * still runs, or a turn that continues from its items), else failed, with the reason.
+   */
   #recover(): void {
+    const config = this.config();
+    const continues = !!config && !this.#archived() && !!this.#continuesTurns?.(config);
     for (const row of this.#rows<TurnRow>(
       "SELECT * FROM agent_turns WHERE status = 'running' ORDER BY created",
     )) {
-      if (this.#resumable?.(row.id)) {
+      const remote = !!this.#resumable?.(row.id);
+      if (!remote && continues)
+        this.#sql.exec(
+          "INSERT INTO turn_restarts VALUES (?, 1) ON CONFLICT (turn) DO UPDATE SET count = count + 1",
+          row.id,
+        );
+      if (remote || (continues && this.#restarts(row.id) <= MAX_RESTARTS)) {
         const edge = this.#one<{ lo: number | null }>(
           "SELECT MIN(pos) AS lo FROM agent_turns WHERE status = 'queued'",
         );
@@ -854,6 +894,53 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
       } else this.#finish(row.id, "failed", { type: "restart" }, { error: "the host restarted" });
     }
     queueMicrotask(() => this.#pump());
+  }
+
+  /** How many host restarts the running turn continued after. */
+  #restarts(turn: string): number {
+    return Number(
+      this.#one<{ count: number }>("SELECT count FROM turn_restarts WHERE turn = ?", turn)?.count ??
+        0,
+    );
+  }
+
+  /** The steers a restarted turn was sent and had not taken. */
+  #steersLeft(turn: string): Steer[] {
+    return this.#rows<{ data: string }>(
+      `SELECT data FROM events WHERE turn = ? AND type = 'turn.steered'
+        AND json_extract(data, '$.steer') NOT IN (SELECT json_extract(body, '$.steer') FROM items
+          WHERE turn = ? AND json_extract(body, '$.steer') IS NOT NULL) ORDER BY seq`,
+      turn,
+      turn,
+    ).map(({ data }) => {
+      const { steer, content } = JSON.parse(data) as { steer: string; content: string };
+      return { id: steer, text: content };
+    });
+  }
+
+  /**
+   * Closes what a restart cut short in a turn's items: each tool call with no result gets one that
+   * says so. Answers whether the model had already given the turn's last answer.
+   */
+  #settleItems(turn: string): boolean {
+    const items = this.#rows<ItemRow>("SELECT * FROM items WHERE turn = ? ORDER BY seq", turn).map(
+      itemOf,
+    );
+    const answered = new Set(
+      items.filter((i) => i.kind === "tool_result" && i.callId).map((i) => i.callId),
+    );
+    for (const call of items)
+      if (call.kind === "tool_call" && !answered.has(call.callId))
+        this.#append(turn, {
+          kind: "tool_result",
+          callId: call.callId,
+          name: call.name,
+          output: CUT_SHORT,
+          isError: true,
+        });
+    const said = items.filter((i) => ["message", "tool_call", "tool_result"].includes(i.kind));
+    const last = said.at(-1);
+    return last?.kind === "message" && last.role === "assistant" && !last.incomplete;
   }
 
   #queue(
@@ -896,13 +983,13 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     const running: Running = {
       id: next.id,
       abort: new AbortController(),
-      steers: [],
+      steers: this.#restarts(next.id) ? this.#steersLeft(next.id) : [],
       listeners: [],
       applied: new Set(),
       done: Promise.resolve(),
     };
     this.#running = running;
-    running.done = this.#run(config, next, running)
+    running.done = this.#keepAwake(() => this.#run(config, next, running))
       .catch(() => {})
       .finally(() => {
         this.#running = undefined;
@@ -927,7 +1014,14 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     );
     this.#traceTurn(row, answer);
     this.#log("turn.started", row.id, { id: row.id });
-    const pending: Pending = new Map();
+    const restarts = this.#restarts(row.id);
+    // The approvals the turn had asked before a restart: it still waits on them.
+    const pending: Pending = new Map(
+      this.#rows<{ approval: string; body: string }>(
+        "SELECT approval, body FROM turn_pending WHERE turn = ? ORDER BY rowid",
+        row.id,
+      ).map((r) => [String(r.approval), JSON.parse(String(r.body))]),
+    );
     /** Approvals asked earlier that the turn this one continues still waits on. */
     let unanswered: string[] = [];
     let error: string | undefined;
@@ -941,6 +1035,7 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
           turn: row.id,
           content: row.content,
           ...(continues ? { continues: true } : {}),
+          ...(restarts ? { restarts } : {}),
           context,
           path: this.#pathTo(row.id),
           ...(row.model_requested ? { model: row.model_requested } : {}),
@@ -950,8 +1045,15 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
             for (const steer of running.steers) listener(steer);
           },
           onApproval: (request, call) => {
-            if (!pending.has(request.id))
-              pending.set(request.id, { request, stored: storedOf(call) });
+            if (pending.has(request.id)) return;
+            const held = { request, stored: storedOf(call) };
+            pending.set(request.id, held);
+            this.#sql.exec(
+              "INSERT OR REPLACE INTO turn_pending VALUES (?, ?, ?)",
+              row.id,
+              request.id,
+              JSON.stringify(held),
+            );
           },
           waiting: () => pending.size > 0,
         },
@@ -966,7 +1068,8 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
         const answered = await this.#answerTurn(config, row.id, answer, pending);
         unanswered = answered.unanswered;
         // Every approval of the turn answered: the agent continues it with the results.
-        if (answered.continues && !unanswered.length && !pending.size && !running.endAs)
+        const over = restarts > 0 && this.#settleItems(row.id);
+        if (answered.continues && !unanswered.length && !pending.size && !running.endAs && !over)
           outcome = await runCore(this.#nextSeq(), true);
       } catch (e) {
         error = String((e as Error)?.message ?? e);
@@ -997,7 +1100,11 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
             ...(byAgent ? { origin: "agent" as const } : {}),
           });
       try {
-        outcome = await runCore(prompt.seq, false);
+        // After a restart, the turn goes on from its items, as after an answered approval.
+        if (!restarts || !held || this.#resumable?.(row.id))
+          outcome = await runCore(prompt.seq, false);
+        else if (!this.#settleItems(row.id) && !pending.size)
+          outcome = await runCore(this.#nextSeq(), true);
       } catch (e) {
         error = String((e as Error)?.message ?? e);
       }
@@ -1023,7 +1130,18 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     // The changes the turn waits on: stored in its items, and told to the user's User DO before
     // the turn ends, so the turn's terminal event and the user's approvals agree.
     if (!running.endAs && !error && pending.size) {
-      for (const { request, stored } of pending.values())
+      for (const { request, stored } of pending.values()) {
+        // Kept already, when a restart came while the user's approvals were being told.
+        if (
+          restarts &&
+          this.#one(
+            `SELECT 1 FROM items WHERE turn = ? AND kind IN ('approval', 'question')
+              AND json_extract(body, '$.approval') = ?`,
+            row.id,
+            request.id,
+          )
+        )
+          continue;
         this.#append(row.id, {
           // A remote harness's free-text question is a question (statewalker/statewalker-root#144).
           kind: request.input?.kind === "free_text" ? "question" : "approval",
@@ -1031,6 +1149,7 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
           request,
           stored,
         });
+      }
       // A sub-agent's approvals are the sub-agent's: its User DO already holds them.
       const own = [...pending.values()]
         .filter((p) => p.stored.method !== "agent")
@@ -1253,6 +1372,21 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
         isError,
         ...(denied ? { denied: true as const } : {}),
       });
+    // Answered before a restart: its result is there, or no one can say what became of it.
+    const told = this.#one(
+      `SELECT 1 FROM items WHERE turn = ? AND kind = 'tool_result'
+        AND json_extract(body, '$.approval') = ?`,
+      turn,
+      answer.approval,
+    );
+    const continues = asked || answer.decision === "allow";
+    if (told || pending.size) return { continues, unanswered };
+    if (this.#one("SELECT 1 FROM turn_actions WHERE turn = ?", turn)) {
+      result(`${label}: ${CUT_SHORT}`, true);
+      return { continues, unanswered };
+    }
+    if (answer.decision === "allow" && !REPEATABLE.includes(method))
+      this.#sql.exec("INSERT INTO turn_actions VALUES (?)", turn);
     if (method === "agent") {
       // A sub-agent's approval: the answer continued the sub-agent; its outcome is the result.
       try {
@@ -2467,6 +2601,7 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
       "turn_children",
       "agent_origin_turns",
       "cancelled_approvals",
+      ...PROGRESS,
     ])
       this.#sql.exec(`DELETE FROM ${table} WHERE turn ${IN}`, set);
     this.#sql.exec(`DELETE FROM agent_turns WHERE id ${IN}`, set);
@@ -2716,7 +2851,7 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     if (this.#running || (await this.status()) === "running")
       throw codedError("EBUSY", "the agent session is running");
     this.#sql.exec(
-      "DELETE FROM agent_config; DELETE FROM agent_turns; DELETE FROM items; DELETE FROM events; DELETE FROM approval_answers; DELETE FROM approval_expiry; DELETE FROM turn_substitutions; DELETE FROM summaries; DELETE FROM topics; DELETE FROM turn_children; DELETE FROM agent_origin_turns; DELETE FROM cancelled_approvals; DELETE FROM revert_approvals;",
+      "DELETE FROM agent_config; DELETE FROM agent_turns; DELETE FROM items; DELETE FROM events; DELETE FROM approval_answers; DELETE FROM approval_expiry; DELETE FROM turn_substitutions; DELETE FROM summaries; DELETE FROM topics; DELETE FROM turn_children; DELETE FROM agent_origin_turns; DELETE FROM cancelled_approvals; DELETE FROM revert_approvals; DELETE FROM turn_restarts; DELETE FROM turn_actions; DELETE FROM turn_pending;",
     );
     for (const wake of [...this.#waiters]) wake();
   }

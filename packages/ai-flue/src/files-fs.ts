@@ -48,6 +48,41 @@ type Files = FilesApi & {
   append?(path: string, content: Iterable<Uint8Array> | AsyncIterable<Uint8Array>): Promise<void>;
 };
 
+/** Where a shell looks its commands up: the view holds none, the shell has its own. */
+const COMMAND_DIRS = /^\/(usr\/)?bin(\/|$)/;
+
+/**
+ * A read-only look at a file view for one command: each path is asked of the gate once, however
+ * often the command tests it, and forgotten with the command. Nothing is kept across commands, so
+ * a change of rights holds from the next one.
+ */
+export function onceOver(files: FilesApi): FilesApi {
+  const stats = new Map<string, ReturnType<FilesApi["stats"]>>();
+  const statsOf = (path: string) => {
+    if (COMMAND_DIRS.test(path)) return Promise.resolve(undefined);
+    let known = stats.get(path);
+    if (!known) {
+      known = files.stats(path);
+      stats.set(path, known);
+    }
+    return known;
+  };
+  const refused = async (): Promise<never> => {
+    throw new Error("EROFS: this view is read-only");
+  };
+  return {
+    stats: statsOf,
+    exists: async (path: string) => (await statsOf(path)) !== undefined,
+    list: (path: string, options?: Parameters<FilesApi["list"]>[1]) => files.list(path, options),
+    read: (path: string, options?: Parameters<FilesApi["read"]>[1]) => files.read(path, options),
+    write: refused,
+    mkdir: refused,
+    remove: refused,
+    copy: refused,
+    move: refused,
+  } as FilesApi;
+}
+
 export class FilesFs {
   readonly #files: Files;
 
