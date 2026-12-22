@@ -1,7 +1,7 @@
 // One DO per agent session: it holds the session's capability (the user capability its User DO
 // attenuated for it; never the access token or a provider key) and runs its turns as one Flue
-// session of Flue's Cloudflare-target runtime, hosted on this DO (its coordinator on the DO's
-// SQLite, woken by the DO's alarm; statewalker/statewalker-root#128). Its models are the Workspace
+// session, hosted on this DO (Flue 3 on the Agents SDK, its state in the DO's SQLite, its wakes on
+// the SDK's alarm; statewalker/statewalker-root#128). Its models are the Workspace
 // DO's model gateway and its sandbox is the Workspace DO's gate reached with that capability: a
 // webrun-files-rpc client whose calls travel on the Workspace DO's stub. A file call the gate stops
 // for an approval ends the turn waiting on it; the user's answer continues the session. Flue's own
@@ -1779,6 +1779,15 @@ class AgentSessionObject extends SessionHost<Env> {
     const next = await this.#core.expire();
     for (const wake of [...this.#ticks]) wake();
     if (next !== undefined) await this.#arm(next);
+  }
+
+  /**
+   * The object starts: what expired meanwhile is settled and the next expiry scheduled. A session
+   * from before the Agents SDK set the object's alarm itself, with no schedule behind it; that alarm
+   * starts the object, and lands here.
+   */
+  override async onStart() {
+    await this.sessionAlarm();
   }
 
   /** Schedules `sessionAlarm` at `at`, unless it is due sooner. The SDK's schedules are in seconds. */

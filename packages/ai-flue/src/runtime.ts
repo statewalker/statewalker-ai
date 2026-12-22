@@ -1,18 +1,22 @@
-// Agent sessions on Flue's Cloudflare-target runtime (statewalker/statewalker-root#128): a
-// hand-written entry over `@flue/runtime/internal` and `@flue/runtime/cloudflare/internal`, with
-// the agent session's own Durable Object as the base (no Vite, no `agents` SDK; Flue's version is
-// pinned exactly because these APIs are internal). It is what `@flue/vite`'s generated Worker entry
-// does, for one generic agent: register it, build the per-Worker agent runtime, and give each agent
-// session DO a Flue coordinator over the DO's own SQLite.
+// Agent sessions on Flue 3 (statewalker/statewalker-root#128): the agent session's own Durable
+// Object is the base of Flue's agent class, itself on the Agents SDK's `Agent` and `PiHarness`, so one
+// object holds the session and its loop. `hostFlue` does what `@flue/vite`'s generated Worker entry
+// does, for one generic agent and without Vite; the class factory it calls is internal to Flue
+// (`@flue/runtime/cloudflare/internal`), so Flue's version is pinned exactly.
 //
-// The harness keeps the turns: `AgentSessionCore` queues them and each turn is submitted as one Flue
-// message (a durable submission whose id is the turn's id). Flue runs it in its fibers, renders the
-// agent (instructions, the gated file view as its sandbox, the session's tool set), reads the
-// project's AGENTS.md and skills through that view, and drives pi's loop. What the model sees is the
-// harness's: every model call goes to the model gateway, with the harness's shaped context (its
-// summaries and items) under Flue's system prompt and tools, so Flue's own history never reaches a
-// model and Flue's compaction is off. The adapter translates Flue's messages into items (from
-// Flue's live events) and keeps the turn and item ids the harness's.
+// The harness keeps the turns: `AgentSessionCore` queues them and each turn is delivered as one Flue
+// message (its request id is the turn's id). Flue renders the agent (instructions, the gated file
+// view as its sandbox), reads the project's AGENTS.md or CLAUDE.md and skills through that view, and
+// Pi Durable drives the loop. The harness's own part is one Pi extension: the turn's tools, its gate,
+// and the items it reports. What the model sees is the harness's: every model call goes to the model
+// gateway, with the harness's shaped context (its summaries and items) under Flue's system prompt and
+// tools, so Flue's own history never reaches a model; Flue neither compacts nor retries.
+//
+// Pi would resume a loop its object lost in the middle of a turn. The harness fails that turn, so
+// with no running turn nothing runs, and the next turn ends what was left.
+//
+// A session's own methods run outside Flue's ambient context: nothing here reads
+// `getDurableObjectIdentity()`; the session's id comes with the agent's props.
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { createAssistantMessageEventStream, normalizeContext } from "@earendil-works/pi-ai";
 import { createProvider } from "@earendil-works/pi-ai/models";
