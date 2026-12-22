@@ -422,7 +422,7 @@ const resultText = (result: ToolExecutionResult) =>
  * the skills catalog, the working directory) and the tools it holds now, minus those the harness
  * withholds.
  */
-function systemOf(messages: Message[], turn: FlueTurn): SystemMessage[] {
+function systemOf(messages: Message[], live: LiveTurn): SystemMessage[] {
   const systems = messages.filter((m) => m.role === "system") as unknown as SystemMessage[];
   const [lead, ...rest] = systems;
   if (!lead) return [];
@@ -441,7 +441,7 @@ function systemOf(messages: Message[], turn: FlueTurn): SystemMessage[] {
     for (const t of m.toolsAdded ?? []) tools.set(t.name, t);
   }
   void rest;
-  const offered = [...tools.values()].filter((t) => isOffered(turn, t.name));
+  const offered = [...tools.values()].filter((t) => isOffered(live, t.name));
   return [
     {
       role: "system",
@@ -526,7 +526,7 @@ function gatewayStream(model: { id: string }, context: { messages: Message[] }, 
     ].map((item) => ({ type: "item", item: item as unknown as Item }) as ContextEntry),
   ];
   const messages = [
-    ...systemOf(context.messages, turn),
+    ...systemOf(context.messages, live),
     // Earlier answers are replayed as the gateway's: it may have served several models.
     ...contextMessages(entries, {
       api: "openai-completions",
@@ -619,10 +619,17 @@ function liveFiles(session: string): FilesApi {
   });
 }
 
-const failure = (e: unknown): ToolExecutionResult => ({
-  output: [{ type: "text", text: String((e as Error)?.message ?? e) }],
-  isError: true,
-});
+/** A tool's own error result, thrown so its span fails too. */
+class ToolFailed extends Error {
+  constructor(readonly result: ToolExecutionResult) {
+    super(resultText(result));
+  }
+}
+
+const failure = (e: unknown): ToolExecutionResult =>
+  e instanceof ToolFailed
+    ? e.result
+    : { output: [{ type: "text", text: String((e as Error)?.message ?? e) }], isError: true };
 
 /**
  * One tool of a turn as the loop runs it. Every call is admitted first by the limits on tool calls
@@ -636,7 +643,9 @@ function turnTool(tool: ToolRegistration, live: LiveTurn): ToolRegistration {
   const execute = async (args: never, api: ToolExecutionApi, context: Context) => {
     const refused = await turn.admitTool?.(tool.name, (args ?? {}) as Record<string, unknown>);
     if (refused !== undefined) throw new Error(refused);
-    return (await tool.execute(args, api, context)) as ToolExecutionResult;
+    const result = (await tool.execute(args, api, context)) as ToolExecutionResult;
+    if (result.isError) throw new ToolFailed(result);
+    return result;
   };
   const telemetry = turn.telemetry;
   const id = turn.turn;
@@ -697,13 +706,15 @@ function toolsFor(live: LiveTurn): ToolRegistration[] {
       }) as unknown as ToolRegistration,
   );
   return [...TRACER_TOOLS.map((name) => TOOLS.get(name) as ToolRegistration), ...hostTools]
-    .filter((tool) => isOffered(turn, tool.name))
+    .filter((tool) => isOffered(live, tool.name))
     .map((tool) => turnTool(tool, live));
 }
 
-/** Whether the model may be offered a file or host tool (Flue's `activate_skill` is neither). */
-const isOffered = (turn: FlueTurn, name: string) => {
+/** Whether the model may be offered a tool: the harness's own set decides, Flue's additions too. */
+const isOffered = ({ turn, skills }: LiveTurn, name: string) => {
   if (WITHHELD_TOOLS.has(name)) return false;
+  // Flue 3 mounts it with any sandbox, for skills of a layout the session's view does not use.
+  if (name === "activate_skill") return skills.length > 0;
   const ours = TOOLS.has(name) || (turn.tools ?? []).some((t) => t.name === name);
   return !ours || !turn.allowTools || turn.allowTools.includes(name);
 };
@@ -733,7 +744,7 @@ const harnessExtension = (session: string) => {
         beforeTool(call) {
           const live = running();
           if (!live) return { block: "EIO: no turn of this session is running" };
-          if (!isOffered(live.turn, call.name))
+          if (!isOffered(live, call.name))
             return { block: `EACCES: ${call.name} is not offered to this session` };
           return undefined;
         },
