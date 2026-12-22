@@ -79,6 +79,7 @@ export {
   mcpMessage,
   metadataOf,
   type NetworkRequestView,
+  type PartialText,
   type PinnedDefinitions,
   type ProfileView,
   type RegenerateRequest,

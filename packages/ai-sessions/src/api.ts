@@ -535,6 +535,11 @@ export interface TurnView {
   started?: number;
   ended?: number;
   items: Item[];
+  /**
+   * The answer the model is writing now, while the turn runs: its text so far. It is in no item
+   * and no event yet; the whole answer becomes a message item, and this goes.
+   */
+  partial?: { id: string; text: string };
 }
 
 /** Model usage totalled over requests: a turn's or a session's (statewalker/statewalker-root#181). */
@@ -821,6 +826,23 @@ export interface EventsQuery {
   limit?: number;
   /** Milliseconds to wait for a new event when there is none after `since`. */
   wait?: number;
+  /**
+   * Asks for the answer being written too (`EventsPage.partial`), after what the reader has of it:
+   * the last page's `partial.cursor`, or "" for none. A waiting read then also ends when it grows.
+   */
+  partial?: string;
+}
+
+/** What a reader does not have yet of the answer the model is writing. Never in the log. */
+export interface PartialText {
+  turn: string;
+  /** The answer's: another id is another answer, from its start. */
+  id: string;
+  /** Where `text` goes in the answer's text (0: from its start). */
+  from: number;
+  text: string;
+  /** What to ask after next time (`EventsQuery.partial`). */
+  cursor: string;
 }
 
 export interface EventsPage {
@@ -829,6 +851,8 @@ export interface EventsPage {
   offset: number;
   /** True when nothing is logged past `offset` yet. */
   up_to_date: boolean;
+  /** The answer being written, when the query asked for it and it holds more; after `events`. */
+  partial?: PartialText;
 }
 
 export type SessionStatus = "idle" | "running" | "waiting" | "error";

@@ -3,11 +3,20 @@
 // an `up-to-date` marker once the backlog is sent; a keep-alive comment whenever nothing happened
 // for 30 s. A reader going away only stops the reading: nothing it watched is cancelled.
 //
+// With `partial`, the answer the model is writing comes too, as `message.delta` events
+// (`{turn, id, from, text}`: `text` goes at `from` of the answer's text). They are not in the log
+// and carry no `id`; the whole answer follows as its `item.created`.
+//
 // Every stream ends with a terminal event: with `turn`, the turn's terminal event (carrying the
 // full turn); without, the session's `session.archived`; and `error` when the stream can't go on
 // (the token expired, the session was purged).
 import { codeOf, statusOf } from "@statewalker/ai-access";
-import { type SessionApi, type SessionEvent, TERMINAL_TURN_STATUSES } from "./api.js";
+import {
+  type PartialText,
+  type SessionApi,
+  type SessionEvent,
+  TERMINAL_TURN_STATUSES,
+} from "./api.js";
 
 export const DEFAULT_KEEP_ALIVE_MS = 30_000;
 const PAGE = 1000;
@@ -26,7 +35,7 @@ const marker = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.st
 export async function eventStream(
   api: SessionApi,
   sessionId: string,
-  options: { since?: number; turn?: string; keepAliveMs?: number },
+  options: { since?: number; turn?: string; keepAliveMs?: number; partial?: boolean },
 ): Promise<Response> {
   const keepAliveMs = options.keepAliveMs || DEFAULT_KEEP_ALIVE_MS;
   const turn = options.turn;
@@ -68,6 +77,7 @@ export async function eventStream(
       try {
         let page = first;
         let caughtUp = false;
+        let cursor = "";
         for (;;) {
           if (send(page.events)) return end();
           if (page.up_to_date && !caughtUp) {
@@ -100,8 +110,16 @@ export async function eventStream(
             since,
             limit: PAGE,
             wait: page.up_to_date ? keepAliveMs : 0,
+            ...(options.partial ? { partial: cursor } : {}),
           });
-          if (!page.events.length) write(": keep-alive\n\n");
+          if (page.partial) {
+            // After the page's events, which are the log's.
+            if (send(page.events)) return end();
+            page = { ...page, events: [] };
+            const { cursor: next, ...part } = page.partial as PartialText;
+            cursor = next;
+            if (!turn || part.turn === turn) write(marker("message.delta", part));
+          } else if (!page.events.length) write(": keep-alive\n\n");
         }
       } catch (e) {
         write(

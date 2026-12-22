@@ -238,6 +238,7 @@ import {
   warningView,
 } from "./limits-host.js";
 import { ModelStore, type ModelUsageRecord } from "./model-store.js";
+import { partialTexts } from "./partial-texts.js";
 import { type HeldFilesCall, keepStreamEventsAlive } from "./stream-events.js";
 import { TasksHost, tasksOptions } from "./tasks-host.js";
 import { telemetryConfigOf, telemetryOf } from "./telemetry-host.js";
@@ -844,7 +845,11 @@ export class Workspace extends DurableObject<Env> {
       // in `record` (#179).
       meter: this.#modelMeter(facts.project, facts.user),
     });
-    return gateway.request(
+    // The turn's session is told the answer's text as it comes, for whoever watches it.
+    const parts = turn
+      ? partialTexts((part) => agentOf(this.env, facts.session).partialText(turn, part))
+      : undefined;
+    const asked = gateway.request(
       found.pinned,
       {
         context: call.context,
@@ -858,7 +863,10 @@ export class Workspace extends DurableObject<Env> {
         user: facts.user,
         project: facts.project,
       },
+      parts?.onText,
     );
+    // Every part has arrived, or is dropped, before the answer: none comes after its item.
+    return asked.finally(() => parts?.end());
   }
 
   /**

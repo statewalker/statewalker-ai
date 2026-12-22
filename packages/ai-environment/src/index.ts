@@ -201,6 +201,7 @@ export {
   type ModelResponse,
   type ModelSubstitution,
   type ModelUsage,
+  type OnModelText,
   providerAccess,
 } from "./model-gateway.js";
 export {

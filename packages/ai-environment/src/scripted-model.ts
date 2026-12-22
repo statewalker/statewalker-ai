@@ -7,6 +7,8 @@
 //   FAIL                      the model refuses the request (HTTP 400): the turn fails
 //   HOLD <name>               "OK", once the test releases <name> (a turn that stays running)
 //   BIG <name>                "OK", reporting 140000 prompt tokens (a context near a large window)
+//   PART <name> <text>        answers <text> in two chunks: its first half at once, the rest once
+//                             the test releases <name>
 //   SAY <text>                answers <text> word for word (the rest of the message, lines too)
 //   anything else             "OK"
 // A model name can be made to fail (`fail(name, status)`): its requests answer that HTTP status, so
@@ -162,6 +164,7 @@ export function scriptedModel(): ScriptedModel {
       await h.released;
     }
     const call = /^CALL\s+(\S+)\s*([\s\S]*)$/.exec(lastUserText);
+    const part = /^PART\s+(\S+)\s+([\s\S]*)$/.exec(lastUserText);
     const say = /^SAY\s+([\s\S]*)$/.exec(lastUserText);
     let message: Record<string, unknown>;
     let finish: string;
@@ -189,6 +192,9 @@ export function scriptedModel(): ScriptedModel {
       for (let i = messages.length - 1; i >= 0 && messages[i]?.role === "tool"; i--)
         results.unshift(text(messages[i]?.content));
       message = { role: "assistant", content: `RESULT: ${results.join(" | ")}` };
+      finish = "stop";
+    } else if (part && lastIsUser) {
+      message = { role: "assistant", content: part[2] };
       finish = "stop";
     } else if (say && lastIsUser) {
       message = { role: "assistant", content: say[1] };
@@ -231,6 +237,29 @@ export function scriptedModel(): ScriptedModel {
       });
     const chunk = (delta: unknown, finish_reason: string | null) =>
       `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: body.model, choices: [{ index: 0, delta, finish_reason }], ...(finish_reason ? { usage } : {}) })}\n\n`;
+    if (part && lastIsUser) {
+      const h = hold(String(part[1]));
+      const whole = String(part[2]);
+      const half = Math.ceil(whole.length / 2);
+      const encoder = new TextEncoder();
+      const pieces = (async function* () {
+        yield chunk({ role: "assistant", content: whole.slice(0, half) }, null);
+        h.arrive();
+        await h.released;
+        yield chunk({ content: whole.slice(half) }, null);
+        yield `${chunk({}, finish)}data: [DONE]\n\n`;
+      })();
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            const next = await pieces.next();
+            if (next.done) controller.close();
+            else controller.enqueue(encoder.encode(next.value));
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    }
     return new Response(`${chunk(message, null)}${chunk({}, finish)}data: [DONE]\n\n`, {
       status: 200,
       headers: { "content-type": "text/event-stream" },
