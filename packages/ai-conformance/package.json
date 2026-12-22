@@ -18,6 +18,7 @@
     "test:workerd": "CONFORMANCE_RUNTIME=workerd vitest run"
   },
   "devDependencies": {
+    "@copilotkit/aimock": "catalog:",
     "@earendil-works/pi-ai": "catalog:",
     "@statewalker/ai-sessions": "workspace:^",
     "@statewalker/shared-tasks": "catalog:",

@@ -10,7 +10,16 @@
 //   PART <name> <text>        answers <text> in two chunks: its first half at once, the rest once
 //                             the test releases <name>
 //   SAY <text>                answers <text> word for word (the rest of the message, lines too)
+//   LENGTH <text>             answers <text>, stopped at the output limit
+//   BREAK <text>              the connection drops in the middle of the answer: a streamed <text> ends
+//                             after its first half, with nothing that says it is finished
 //   anything else             "OK"
+// Three more shape an answer made of the commands above:
+//   FAIL <model> <status>     on a line of its own before a command: that model answers the HTTP
+//                             status instead, so the gateway falls back in the middle of a turn
+//   THINK <thought>           on a line of its own before a command: the answer reasons first
+//   THEN <command>            on a later line: what the model answers once the tools of the step
+//                             before it have answered, instead of "RESULT: …"; each THEN is a step
 // A model name can be made to fail (`fail(name, status)`): its requests answer that HTTP status, so
 // tests can overload, rate-limit or refuse one model and watch the gateway fall back. Every answer
 // reports the same usage (12 prompt tokens, 4 of them cached, 3 completion tokens), and
@@ -68,6 +77,41 @@ type ChatMessage = {
   content?: string | Part[] | null;
   tool_calls?: { function?: { name?: string } }[];
 };
+
+/**
+ * The step of a script this request asks for: the message's commands are split at each `THEN`, and
+ * every answer since the message is a step taken (one answer may be several assistant messages in
+ * a row: OpenAI's Responses has one per tool call). Its `FAIL <model>` and `THINK` lines are told
+ * apart.
+ */
+function stepOf(script: string, messages: ChatMessage[]) {
+  const steps = script.split(/\n+(?=THEN\s)/).map((s) => s.replace(/^THEN\s+/, "").trim());
+  const asked = messages.findLastIndex((m) => m.role === "user");
+  const since = messages.slice(asked + 1);
+  const taken = since.filter(
+    (m, i) => m.role === "assistant" && since[i - 1]?.role !== "assistant",
+  ).length;
+  const step = steps[taken];
+  let command = step ?? steps[0] ?? "";
+  /** Takes a line of its own off the front of the command. */
+  const line = (form: RegExp) => {
+    const found = step === undefined ? null : form.exec(command);
+    if (found) command = command.slice(found[0].length).trim();
+    return found;
+  };
+  const failing = line(/^FAIL[ \t]+(\S+)[ \t]+(\d{3})[ \t]*(?:\n|$)/);
+  const thought = line(/^THINK[ \t]+([^\n]*)(?:\n|$)/)?.[1];
+  return {
+    /** The step's command; a script with no step left for this request keeps its first. */
+    command,
+    thought,
+    /** The model that answers an HTTP status to this step. */
+    failing: failing ? { model: failing[1], status: Number(failing[2]) } : undefined,
+    /** Whether a `THEN` says what to answer to the tools' results. */
+    continues: taken > 0 && step !== undefined,
+  };
+}
+
 const text = (c: ChatMessage["content"]) =>
   typeof c === "string" ? c : (c ?? []).map((p) => p.text ?? "").join("");
 
@@ -147,25 +191,28 @@ export function scriptedModel(): ScriptedModel {
         .join("\n"),
       ...(authorization ? { authorization } : {}),
     });
-    const status = failing.get(String(body.model));
+    const { command, thought, continues, failing: fails } = stepOf(lastUserText, messages);
+    const status =
+      failing.get(String(body.model)) ?? (fails?.model === body.model ? fails?.status : undefined);
     if (status)
       return json(status, {
         error: { message: `the scripted model answers ${status}`, code: status },
       });
-    const lastIsUser = messages.at(-1)?.role === "user";
-    if (lastUserText === "FAIL" && lastIsUser)
+    // Whether the request asks for a command's answer: the user's message, or a `THEN` step.
+    const commanded = messages.at(-1)?.role === "user" || continues;
+    if (command === "FAIL" && commanded)
       return json(400, {
         error: { message: "the scripted model refuses", type: "invalid_request_error" },
       });
-    const held = /^HOLD\s+(\S+)/.exec(lastUserText);
-    if (held && lastIsUser) {
+    const held = /^HOLD\s+(\S+)/.exec(command);
+    if (held && commanded) {
       const h = hold(String(held[1]));
       h.arrive();
       await h.released;
     }
-    const call = /^CALL\s+(\S+)\s*([\s\S]*)$/.exec(lastUserText);
-    const part = /^PART\s+(\S+)\s+([\s\S]*)$/.exec(lastUserText);
-    const say = /^SAY\s+([\s\S]*)$/.exec(lastUserText);
+    const call = /^CALL\s+(\S+)\s*([\s\S]*)$/.exec(command);
+    const part = /^PART\s+(\S+)\s+([\s\S]*)$/.exec(command);
+    const say = /^(?:SAY|LENGTH|BREAK)\s+([\s\S]*)$/.exec(command);
     let message: Record<string, unknown>;
     let finish: string;
     if (classifier) {
@@ -187,20 +234,20 @@ export function scriptedModel(): ScriptedModel {
     } else if (summary) {
       message = { role: "assistant", content: JSON.stringify(summarize(lastUserText)) };
       finish = "stop";
-    } else if (messages.at(-1)?.role === "tool") {
+    } else if (messages.at(-1)?.role === "tool" && !continues) {
       const results: string[] = [];
       for (let i = messages.length - 1; i >= 0 && messages[i]?.role === "tool"; i--)
         results.unshift(text(messages[i]?.content));
       message = { role: "assistant", content: `RESULT: ${results.join(" | ")}` };
       finish = "stop";
-    } else if (part && lastIsUser) {
+    } else if (part && commanded) {
       message = { role: "assistant", content: part[2] };
       finish = "stop";
-    } else if (say && lastIsUser) {
+    } else if (say && commanded) {
       message = { role: "assistant", content: say[1] };
-      finish = "stop";
+      finish = command.startsWith("LENGTH") ? "length" : "stop";
     } else if (call) {
-      const lines = lastUserText.split("\n");
+      const lines = command.split("\n");
       const several =
         lines.length > 1 && lines.every((l) => /^CALL\s+\S+\s*\{.*\}\s*$/.test(l.trim()));
       const calls = several
@@ -220,7 +267,8 @@ export function scriptedModel(): ScriptedModel {
       message = { role: "assistant", content: "OK" };
       finish = "stop";
     }
-    const big = /^BIG\b/.test(lastUserText) && lastIsUser;
+    const big = /^BIG\b/.test(command) && commanded;
+    if (thought !== undefined) message.reasoning_content = thought;
     const usage = {
       prompt_tokens: big ? 140_000 : 12,
       completion_tokens: 3,
@@ -237,7 +285,7 @@ export function scriptedModel(): ScriptedModel {
       });
     const chunk = (delta: unknown, finish_reason: string | null) =>
       `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: body.model, choices: [{ index: 0, delta, finish_reason }], ...(finish_reason ? { usage } : {}) })}\n\n`;
-    if (part && lastIsUser) {
+    if (part && commanded) {
       const h = hold(String(part[1]));
       const whole = String(part[2]);
       const half = Math.ceil(whole.length / 2);
@@ -255,6 +303,22 @@ export function scriptedModel(): ScriptedModel {
             const next = await pieces.next();
             if (next.done) controller.close();
             else controller.enqueue(encoder.encode(next.value));
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    }
+    if (/^BREAK\b/.test(command) && commanded) {
+      const whole = String(message.content);
+      const half = whole.slice(0, Math.ceil(whole.length / 2));
+      const first = new TextEncoder().encode(chunk({ role: "assistant", content: half }, null));
+      let sent = false;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (sent) controller.error(new Error("the scripted model dropped the connection"));
+            else controller.enqueue(first);
+            sent = true;
           },
         }),
         { status: 200, headers: { "content-type": "text/event-stream" } },

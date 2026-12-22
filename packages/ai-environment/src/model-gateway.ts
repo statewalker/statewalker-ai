@@ -339,7 +339,10 @@ export async function discoverModels(
       : apiKey
         ? { authorization: `Bearer ${apiKey}` }
         : {};
-  const url = `${provider.baseUrl.replace(/\/+$/, "")}/models`;
+  // Claude's base URL is given without its version (the SDKs add `/v1`), OpenAI's with it.
+  const base = provider.baseUrl.replace(/\/+$/, "");
+  const versioned = provider.api !== "anthropic-messages" || base.endsWith("/v1");
+  const url = `${base}${versioned ? "" : "/v1"}/models`;
   try {
     const res = await fetcher(url, { headers: { ...headers, ...auth }, redirect: "manual" });
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
