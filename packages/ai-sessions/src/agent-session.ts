@@ -722,7 +722,15 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
 
   #append(turn: string, item: ItemInput): Item {
     const { kind, ...body } = item;
-    const id = `it-${crypto.randomUUID()}`;
+    // The answer readers saw being written keeps its id.
+    const written = this.#partial;
+    const id =
+      written?.turn === turn &&
+      kind === "message" &&
+      item.role === "assistant" &&
+      item.text?.startsWith(written.text)
+        ? written.id
+        : `it-${crypto.randomUUID()}`;
     this.#sql.exec(
       "INSERT INTO items (id, turn, kind, body) VALUES (?, ?, ?, ?)",
       id,

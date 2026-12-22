@@ -477,8 +477,8 @@ export const conversationView = (session: AgentSessionView) => ({
 /**
  * The events of a streamed Response (OpenAI's `response.*` sequence), as the session's log grows:
  * `response.created`, `response.in_progress` once a turn starts, each output item as
- * `output_item.added` … `output_item.done` (a message with its one text part and its whole text as
- * one delta: the log holds whole items), then `response.completed`, `response.failed` or
+ * `output_item.added` … `output_item.done` (a message with its one text part, its text in
+ * deltas while the model writes it), then `response.completed`, `response.failed` or
  * `response.incomplete` (also for a cancelled turn) with the whole Response. An idle frame stands
  * for time with nothing new (a keep-alive).
  */
@@ -507,13 +507,15 @@ export async function* responseEvents(
   let started = false;
   let since = created.since;
   let upToDate = false;
+  let cursor = "";
   while (following.size) {
     const page = await api.readEvents(session.id, {
       since,
       limit: 1000,
       wait: upToDate ? options.keepAliveMs : 0,
+      partial: cursor,
     });
-    if (!page.events.length && upToDate) yield { idle: true };
+    if (!page.events.length && !page.partial && upToDate) yield { idle: true };
     for (const logged of page.events) {
       since = logged.seq;
       if (!logged.turn || !following.has(logged.turn)) continue;
@@ -529,6 +531,10 @@ export async function* responseEvents(
         following.delete(logged.turn);
       }
       if (!following.size) break;
+    }
+    if (page.partial) {
+      cursor = page.partial.cursor;
+      if (following.has(page.partial.turn)) yield* encoder.textEvents(page.partial);
     }
     upToDate = page.up_to_date;
     if (upToDate && following.size)
@@ -546,6 +552,7 @@ export async function* responseEvents(
     lookup,
   });
   for (const item of final.output) if (!emitted.has(item.id)) yield* itemEvents(item);
+  yield* encoder.endText();
   const type =
     final.status === "completed"
       ? "response.completed"
@@ -558,12 +565,16 @@ export async function* responseEvents(
 /**
  * Numbers a Responses event stream from 0 (`sequence_number`) and its output items
  * (`output_index`): `event` one event, `itemEvents` one whole item as `output_item.added` …
- * `output_item.done`, a message with its one text part and its whole text as one delta (the log
- * holds whole items). The UHP projection's stream is a subset of it (statewalker/statewalker-root#108).
+ * `output_item.done`, a message with its one text part. `textEvents` sends a message's text while
+ * the model writes it; `itemEvents` of the written message (the same id) then sends the rest. A
+ * message given up (a fallback model answers instead, or the turn failed) ends `incomplete` and is
+ * not in the response. The UHP projection's stream is a subset of it (statewalker/statewalker-root#108).
  */
 export class EventEncoder {
   #sequence = 0;
   #index = 0;
+  /** The message being written: its place, and what of its text was sent. */
+  #writing: { id: string; output_index: number; text: string } | undefined;
 
   readonly event = (type: string, data: Record<string, unknown>): Record<string, unknown> => ({
     type,
@@ -571,30 +582,92 @@ export class EventEncoder {
     ...data,
   });
 
+  /** More of a message the model is writing; another id ends the one before. */
+  textEvents(part: { id: string; text: string }): Record<string, unknown>[] {
+    const events: Record<string, unknown>[] = [];
+    if (this.#writing?.id !== part.id)
+      events.push(
+        ...this.endText(),
+        ...this.#open({ type: "message", id: part.id, role: "assistant" }),
+      );
+    return [...events, ...this.#delta(part.text)];
+  }
+
+  /** Ends the message being written that no item came for. */
+  endText(): Record<string, unknown>[] {
+    const writing = this.#writing;
+    if (!writing) return [];
+    const part = { type: "output_text", text: writing.text, annotations: [] };
+    return this.#close({
+      type: "message",
+      id: writing.id,
+      status: "incomplete",
+      role: "assistant",
+      content: [part],
+    });
+  }
+
+  #open(item: OpenAiItem): Record<string, unknown>[] {
+    const output_index = this.#index++;
+    this.#writing = { id: item.id, output_index, text: "" };
+    return [
+      this.event("response.output_item.added", {
+        output_index,
+        item: { ...item, status: "in_progress", content: [] },
+      }),
+      this.event("response.content_part.added", {
+        item_id: item.id,
+        output_index,
+        content_index: 0,
+        part: { type: "output_text", text: "", annotations: [] },
+      }),
+    ];
+  }
+
+  #delta(delta: string): Record<string, unknown>[] {
+    const writing = this.#writing;
+    if (!writing || !delta) return [];
+    writing.text += delta;
+    const { id: item_id, output_index } = writing;
+    return [
+      this.event("response.output_text.delta", {
+        item_id,
+        output_index,
+        content_index: 0,
+        delta,
+        logprobs: [],
+      }),
+    ];
+  }
+
+  #close(item: OpenAiItem): Record<string, unknown>[] {
+    const writing = this.#writing;
+    if (!writing) return [];
+    this.#writing = undefined;
+    const { output_index, text } = writing;
+    const at = { item_id: item.id, output_index, content_index: 0 };
+    const part = (item.content as unknown[])[0];
+    return [
+      this.event("response.output_text.done", { ...at, text, logprobs: [] }),
+      this.event("response.content_part.done", { ...at, part }),
+      this.event("response.output_item.done", { output_index, item }),
+    ];
+  }
+
+  /** One whole item, or the rest of the message being written. */
   itemEvents(item: OpenAiItem): Record<string, unknown>[] {
     const event = this.event;
-    const output_index = this.#index++;
     const part = item.type === "message" ? (item.content as { text?: string }[])[0] : undefined;
-    if (!part || typeof part.text !== "string")
+    if (!part || typeof part.text !== "string") {
+      const output_index = this.#index++;
       return [
         event("response.output_item.added", { output_index, item }),
         event("response.output_item.done", { output_index, item }),
       ];
-    const text = part.text;
-    const at = { item_id: item.id, output_index, content_index: 0 };
-    return [
-      event("response.output_item.added", {
-        output_index,
-        item: { ...item, status: "in_progress", content: [] },
-      }),
-      event("response.content_part.added", {
-        ...at,
-        part: { type: "output_text", text: "", annotations: [] },
-      }),
-      event("response.output_text.delta", { ...at, delta: text, logprobs: [] }),
-      event("response.output_text.done", { ...at, text, logprobs: [] }),
-      event("response.content_part.done", { ...at, part }),
-      event("response.output_item.done", { output_index, item }),
-    ];
+    }
+    const written = this.#writing?.id === item.id;
+    const opened = written ? [] : [...this.endText(), ...this.#open(item)];
+    const rest = part.text.slice(this.#writing?.text.length ?? 0);
+    return [...opened, ...this.#delta(rest), ...this.#close(item)];
   }
 }

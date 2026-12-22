@@ -132,8 +132,9 @@ export async function chatCompletion(
 
 /**
  * The `chat.completion.chunk`s of a started turn as its log grows: the role first, each assistant
- * message's text as a delta, then the finish reason (and the usage, if asked for); an `error`
- * object if the turn failed. An idle frame stands for time with nothing new. The session is
+ * message's text in deltas while the model writes it (one, for a message read whole), then the finish reason (and the usage, if asked for); an `error`
+ * object if the turn failed. Text sent cannot be taken back: a fallback model's answer follows what
+ * the first model had written, as another message. An idle frame stands for time with nothing new. The session is
  * archived when the stream ends.
  */
 export async function* chatChunks(
@@ -155,21 +156,38 @@ export async function* chatChunks(
     let since = started.since;
     let upToDate = false;
     let texts = 0;
+    // The message being written: what of it was sent.
+    let writing: { id: string; text: string } | undefined;
+    const textChunk = (id: string, text: string) => {
+      const opens = writing?.id !== id;
+      if (opens) writing = { id, text: "" };
+      if (writing) writing.text += text;
+      return chunk({ content: `${opens && texts++ ? "\n\n" : ""}${text}` });
+    };
+    let cursor = "";
     for (;;) {
       const page = await api.readEvents(started.session, {
         since,
         limit: 1000,
         wait: upToDate ? options.keepAliveMs : 0,
+        partial: cursor,
       });
-      if (!page.events.length && upToDate) yield { idle: true };
+      if (!page.events.length && !page.partial && upToDate) yield { idle: true };
       let ended = false;
       for (const logged of page.events) {
         since = logged.seq;
         if (logged.turn !== started.turn) continue;
         const item = logged.data as Item;
         if (logged.type === "item.created" && item.kind === "message" && item.role === "assistant")
-          if (item.text) yield chunk({ content: `${texts++ ? "\n\n" : ""}${item.text}` });
+          if (item.text) {
+            const rest = item.text.slice(writing?.id === item.id ? writing.text.length : 0);
+            if (rest) yield textChunk(item.id, rest);
+          }
         if (logged.type.startsWith("turn.") && isTerminal(logged.type.slice(5))) ended = true;
+      }
+      if (page.partial) {
+        cursor = page.partial.cursor;
+        if (page.partial.turn === started.turn) yield textChunk(page.partial.id, page.partial.text);
       }
       upToDate = page.up_to_date;
       // A turn that ended before the cursor has nothing more to show; one that ended after the

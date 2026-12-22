@@ -537,7 +537,7 @@ export interface TurnView {
   items: Item[];
   /**
    * The answer the model is writing now, while the turn runs: its text so far. It is in no item
-   * and no event yet; the whole answer becomes a message item, and this goes.
+   * and no event yet; the whole answer becomes a message item of the same id, and this goes.
    */
   partial?: { id: string; text: string };
 }
@@ -836,7 +836,7 @@ export interface EventsQuery {
 /** What a reader does not have yet of the answer the model is writing. Never in the log. */
 export interface PartialText {
   turn: string;
-  /** The answer's: another id is another answer, from its start. */
+  /** The answer's, and its message item's once written: another id is another answer. */
   id: string;
   /** Where `text` goes in the answer's text (0: from its start). */
   from: number;

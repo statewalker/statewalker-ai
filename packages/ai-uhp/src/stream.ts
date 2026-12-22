@@ -1,7 +1,8 @@
 // A task's stream (Streaming, UHP 2026-10-19): the Responses event subset of the OpenAI
 // projection's encoder (statewalker/statewalker-root#108), numbered from 0 with no gaps, as the
 // session's log grows: `response.created`, `response.in_progress` once the turn starts, each
-// output item as `output_item.added` … `output_item.done` as it is logged, then exactly one
+// output item as `output_item.added` … `output_item.done` as it is logged (a message's text in deltas
+// while the model writes it), then exactly one
 // terminal event carrying the whole response: `response.completed`, `response.incomplete` (a
 // question, a budget, an interruption) or `response.failed` (also for a cancelled turn, whose
 // `status` says so). An idle frame stands for time with nothing new (a keep-alive comment). The
@@ -32,13 +33,15 @@ export async function* taskEvents(
   let since = task.since;
   let upToDate = false;
   let ended = false;
+  let cursor = "";
   while (!ended) {
     const page = await api.readEvents(session.id, {
       since,
       limit: 1000,
       wait: upToDate ? options.keepAliveMs : 0,
+      partial: cursor,
     });
-    if (!page.events.length && upToDate) yield { idle: true };
+    if (!page.events.length && !page.partial && upToDate) yield { idle: true };
     for (const logged of page.events) {
       since = logged.seq;
       if (logged.turn !== turn) continue;
@@ -54,6 +57,10 @@ export async function* taskEvents(
         break;
       }
     }
+    if (page.partial) {
+      cursor = page.partial.cursor;
+      if (page.partial.turn === turn) yield* encoder.textEvents(page.partial);
+    }
     upToDate = page.up_to_date;
     // A turn that ended before the cursor has nothing more to show.
     if (upToDate && !ended && isTerminal((await api.getTurn(turn)).status)) {
@@ -65,6 +72,7 @@ export async function* taskEvents(
   // What the log holds no event of (the question a turn ends on) comes before the end.
   for (const item of final.output as Record<string, unknown>[])
     if (!emitted.has(String(item.id))) yield* items(item);
+  yield* encoder.endText();
   const type =
     final.status === "completed"
       ? "response.completed"

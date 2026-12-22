@@ -637,6 +637,33 @@ describe.each(transports)("the UHP projection over %s", (name, connect) => {
     expect(added).toEqual(final.output.map((o: Json) => o.id));
   });
 
+  it("streams a message's text while the model writes it", async () => {
+    const { request, harness } = await as("fay");
+    const h = hold();
+    const res = await request("POST", "/v1/responses", {
+      input: `PART ${h} one two three four`,
+      metadata: { harness_id: await harness() },
+      stream: true,
+    });
+    const [watched, whole] = (res.body as ReadableStream<Uint8Array>).tee();
+    const all = sseOf(new Response(whole));
+    const reader = watched.pipeThrough(new TextDecoderStream() as never).getReader();
+    let seen = "";
+    while (!seen.includes("response.output_text.delta")) {
+      const next = await reader.read();
+      if (next.done) throw new Error("the stream ended before the model did");
+      seen += next.value;
+    }
+    model.release(h);
+    void reader.cancel();
+    const { events } = await all;
+    const deltas = events.filter((e) => e.type === "response.output_text.delta");
+    expect(deltas.map((e) => e.delta)).toEqual(["one two t", "hree four"]);
+    const [message] = events.at(-1).response.output;
+    expect(message.content[0].text).toBe("one two three four");
+    expect(new Set(deltas.map((e) => e.item_id))).toEqual(new Set([message.id]));
+  });
+
   it("keeps a quiet stream alive, and a background task is followed by reading it back; cancelling it ends it cancelled", async () => {
     const { request, json, harness } = await as("gus");
     const lead = await harness();

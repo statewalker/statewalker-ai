@@ -6,7 +6,7 @@ import type { OnModelText } from "@statewalker/ai-environment";
 const PART_MS = 50;
 
 export interface TextPart {
-  /** The answer's id: a fallback's answer has another. */
+  /** The answer's id, which its message item takes: a fallback's answer has another. */
   id: string;
   from: number;
   text: string;
@@ -45,7 +45,7 @@ export function partialTexts(send: (part: TextPart) => unknown): {
   return {
     onText(text, attempt) {
       if (answer?.attempt !== attempt)
-        answer = { attempt, id: `pt-${crypto.randomUUID()}`, text: "", sent: 0 };
+        answer = { attempt, id: `it-${crypto.randomUUID()}`, text: "", sent: 0 };
       answer.text = text;
       schedule();
     },

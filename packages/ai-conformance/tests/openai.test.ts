@@ -296,6 +296,34 @@ describe.each(transports)("the OpenAI projection over %s", (name, connect) => {
     expect(final.output_text).toBe("OK");
   });
 
+  it("streams a Response's text while the model writes it, under the id its item keeps", async () => {
+    const { openai } = await as("eli");
+    const name = hold();
+    const stream = await openai.responses.create({
+      model: "default",
+      input: `PART ${name} one two three four`,
+      stream: true,
+    });
+    const events: OpenAI.Responses.ResponseStreamEvent[] = [];
+    for await (const event of stream) {
+      events.push(event);
+      // The model still writes: it goes on once the first half was read.
+      if (event.type === "response.output_text.delta") model.release(name);
+    }
+    const deltas = events.filter((e) => e.type === "response.output_text.delta");
+    expect(deltas.map((e) => e.delta)).toEqual(["one two t", "hree four"]);
+    expect(events.map((e) => e.sequence_number)).toEqual(events.map((_, i) => i));
+    expect(events.filter((e) => e.type === "response.output_item.added")).toHaveLength(1);
+    const completed = events.at(-1) as OpenAI.Responses.ResponseCompletedEvent;
+    expect(completed.type).toBe("response.completed");
+    const [message] = completed.response.output;
+    expect(message).toMatchObject({ content: [{ text: "one two three four" }] });
+    expect(deltas.every((e) => e.item_id === message?.id)).toBe(true);
+    expect((await openai.responses.retrieve(completed.response.id)).output[0]?.id).toBe(
+      message?.id,
+    );
+  });
+
   it("shows an ask as an mcp_approval_request, and runs the call once when an mcp_approval_response approves it", async () => {
     const { client, openai, read } = await as("fay");
     const r1 = await openai.responses.create({
@@ -629,6 +657,24 @@ describe.each(transports)("the OpenAI projection over %s", (name, connect) => {
     expect(text).toBe("OK");
     expect(finish).toBe("stop");
     expect(usage).toMatchObject({ prompt_tokens: 12, completion_tokens: 3 });
+  });
+
+  it("streams a chat completion's text while the model writes it", async () => {
+    const { openai } = await as("jo");
+    const name = hold();
+    const stream = await openai.chat.completions.create({
+      model: "default",
+      messages: [{ role: "user", content: `PART ${name} one two three four` }],
+      stream: true,
+    });
+    const deltas: string[] = [];
+    for await (const chunk of stream) {
+      const text = chunk.choices[0]?.delta.content;
+      if (!text) continue;
+      deltas.push(text);
+      model.release(name);
+    }
+    expect(deltas).toEqual(["one two t", "hree four"]);
   });
 
   it("turns an ask in Chat Completions into a deny with a reason", async () => {
