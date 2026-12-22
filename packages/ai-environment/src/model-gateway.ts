@@ -150,11 +150,28 @@ export interface ModelMeter {
   ): Promise<unknown[] | undefined> | unknown[] | undefined;
 }
 
+/**
+ * Told as an answer's text grows: all of the attempt's text so far, and which attempt it is of (a
+ * fallback starts over).
+ */
+export type OnModelText = (text: string, attempt: number) => void;
+
 type StreamFn = (
   model: never,
   context: never,
   options: never,
-) => { result(): Promise<ModelMessage> };
+) => { result(): Promise<ModelMessage> } & Partial<AsyncIterable<unknown>>;
+
+/** Follows a provider's stream, telling `onText` each time the answer's text grows. */
+async function followText(events: AsyncIterable<unknown>, onText: (text: string) => void) {
+  let text = "";
+  for await (const event of events) {
+    const e = event as { type?: string; delta?: unknown };
+    if (e.type !== "text_delta" || typeof e.delta !== "string" || !e.delta) continue;
+    text += e.delta;
+    onText(text);
+  }
+}
 
 const STREAMS: Record<string, StreamFn> = {
   "openai-completions": openaiCompletions as unknown as StreamFn,
@@ -370,12 +387,14 @@ export class ModelGateway {
    * One request of a session: on the model the message asked for when the user may use it (else
    * the session's, with the substitution said), then, on overload, rate-limit or unavailable
    * errors only, the session's fallbacks in order. Rights are checked now, at every request.
+   * `onText` is told the answer's text as it comes; the answer itself is still the response's.
    */
   async request(
     pinned: PinnedModels,
     call: ModelCall,
     right: ModelRight,
     meta: ModelRequestMeta,
+    onText?: OnModelText,
   ): Promise<ModelResponse> {
     const { catalog } = pinned;
     let primary = pinned.model;
@@ -422,6 +441,7 @@ export class ModelGateway {
           call,
           meta,
           warnings,
+          onText && ((text) => onText(text, i)),
         );
       } catch (e) {
         // Refused before the model was asked (a key, a limit): nothing was sent or metered. A
@@ -467,6 +487,7 @@ export class ModelGateway {
     call: ModelCall,
     meta: ModelRequestMeta,
     warnings: unknown[],
+    onText?: (text: string) => void,
   ): Promise<{ message: ModelMessage; attempt: ModelAttempt }> {
     if (!provider) throw codedError("EIO", `model ${model.id} has no provider`);
     const local = provider.api === "local";
@@ -516,7 +537,7 @@ export class ModelGateway {
     const started = Date.now();
     let message: ModelMessage;
     try {
-      message = await stream(
+      const answer = stream(
         piModel as never,
         call.context as never,
         {
@@ -525,7 +546,10 @@ export class ModelGateway {
           maxTokens: estimate.max_tokens,
           ...(local && this.#o.local ? { fetch: localFetch(this.#o.local) } : {}),
         } as never,
-      ).result();
+      );
+      if (onText && answer[Symbol.asyncIterator])
+        await followText(answer as AsyncIterable<unknown>, onText);
+      message = await answer.result();
     } catch (e) {
       message = errorMessage(model, String((e as Error)?.message ?? e));
     }

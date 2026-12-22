@@ -455,6 +455,8 @@ export interface Turn {
   origin: "run" | "imported" | "copied";
   copied_from?: { session: string; turn: string };
   items: Item[];
+  /** The answer the model is writing now, in no item yet. */
+  partial?: { id: string; text: string };
 }
 
 /** Model usage totalled over requests (statewalker/statewalker-root#181). */

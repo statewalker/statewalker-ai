@@ -51,6 +51,7 @@ import type {
   LimitWarningView,
   MessageAccepted,
   ModelSubstitution,
+  PartialText,
   RegenerateRequest,
   RevertAnswered,
   RewindRequest,
@@ -424,12 +425,24 @@ function pageSize(limit: unknown, fallback: number): number {
   return Math.min(n, MAX_PAGE);
 }
 
+/** Whether a logged event of its turn ends an answer being written. */
+const endsPartial = (type: string, data: unknown): boolean => {
+  if (type !== "item.created") return type.startsWith("turn.");
+  const item = data as Item;
+  if (item.kind === "message") return item.role === "assistant";
+  return item.kind === "tool_call" || item.kind === "model_fallback";
+};
+
 /** The core is an agent session DO's side of the API, but for its MCP endpoint (the host's). */
 export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "ownLimits"> {
   readonly #sql: SqlLike;
   readonly #runTurn: RunTurn;
   readonly #runAction: RunAction;
   readonly #recordApprovals: RecordApprovals;
+  /** Readers waiting for more of the answer being written, too. */
+  readonly #partialWaiters = new Set<() => void>();
+  /** The answer the model is writing now (`partialText`). */
+  #partial: { turn: string; id: string; text: string } | undefined;
   readonly #wake: ((at: number) => void) | undefined;
   readonly #resumable: ((turn: string) => boolean) | undefined;
   readonly #continuesTurns: ((config: AgentSessionConfig) => boolean) | undefined;
@@ -636,6 +649,9 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
       JSON.stringify(data),
       Date.now(),
     );
+    // An answer being written ends with its turn, with its message item, or with a fallback's item.
+    if (this.#partial && turn === this.#partial.turn && endsPartial(type, data))
+      this.#partial = undefined;
     for (const wake of [...this.#waiters]) wake();
     this.#logTelemetry(type, turn, data);
   }
@@ -673,9 +689,48 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     telemetry.log(severity, type, attributes, turn ? turnTrace(turn) : undefined);
   }
 
+  /**
+   * More of the text the model is writing for a running turn: `text` goes at `from` of answer `id`.
+   * Kept in memory only, for whoever watches now: the whole answer is logged as an item. A part of
+   * a turn that ended, or that does not follow what is held, is dropped.
+   */
+  partialText(turn: string, part: { id: string; from: number; text: string }): void {
+    const running = this.#running;
+    if (running?.id !== turn || running.abort.signal.aborted) return;
+    const held = this.#partial?.id === part.id ? this.#partial.text : "";
+    if (part.from !== held.length || !part.text) return;
+    this.#partial = { turn, id: part.id, text: held + part.text };
+    for (const wake of [...this.#partialWaiters]) wake();
+  }
+
+  /** What `cursor` lacks of the answer being written. */
+  #partialAfter(cursor: string): PartialText | undefined {
+    const held = this.#partial;
+    if (!held) return undefined;
+    const at = cursor.lastIndexOf(":");
+    const from = cursor.slice(0, at) === held.id ? Number(cursor.slice(at + 1)) : 0;
+    if (!Number.isInteger(from) || from < 0) throw codedError("EINVAL", "not a partial's cursor");
+    if (from >= held.text.length) return undefined;
+    return {
+      turn: held.turn,
+      id: held.id,
+      from,
+      text: held.text.slice(from),
+      cursor: `${held.id}:${held.text.length}`,
+    };
+  }
+
   #append(turn: string, item: ItemInput): Item {
     const { kind, ...body } = item;
-    const id = `it-${crypto.randomUUID()}`;
+    // The answer readers saw being written keeps its id.
+    const written = this.#partial;
+    const id =
+      written?.turn === turn &&
+      kind === "message" &&
+      item.role === "assistant" &&
+      item.text?.startsWith(written.text)
+        ? written.id
+        : `it-${crypto.randomUUID()}`;
     this.#sql.exec(
       "INSERT INTO items (id, turn, kind, body) VALUES (?, ?, ?, ?)",
       id,
@@ -829,6 +884,9 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
       items: withItems
         ? this.#rows<ItemRow>("SELECT * FROM items WHERE turn = ? ORDER BY seq", row.id).map(itemOf)
         : [],
+      ...(withItems && this.#partial?.turn === row.id
+        ? { partial: { id: this.#partial.id, text: this.#partial.text } }
+        : {}),
     };
   }
 
@@ -1186,6 +1244,15 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
           const decision = await this.#subAgentDecision(config, stored).catch(() => undefined);
           if (decision) early.push([id, decision]);
         }
+    // Cut short while the model wrote: what it had written stays, marked incomplete.
+    const cut = this.#partial;
+    if (running.endAs && cut?.turn === row.id)
+      this.#append(row.id, {
+        kind: "message",
+        role: "assistant",
+        text: cut.text,
+        incomplete: true,
+      });
     if (running.endAs)
       this.#finish(
         row.id,
@@ -1941,16 +2008,18 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     return itemOf(row);
   }
 
-  /** Resolves on the next logged event, or after `ms`. */
-  #next(ms: number): Promise<void> {
+  /** Resolves on the next logged event (with `partial`, on more of an answer too), or after `ms`. */
+  #next(ms: number, partial = false): Promise<void> {
     return new Promise<void>((resolve) => {
       const wake = () => {
         clearTimeout(timer);
         this.#waiters.delete(wake);
+        this.#partialWaiters.delete(wake);
         resolve();
       };
       const timer = setTimeout(wake, ms);
       this.#waiters.add(wake);
+      if (partial) this.#partialWaiters.add(wake);
     });
   }
 
@@ -1963,16 +2032,21 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     const wait = Math.min(Math.max(Number(query.wait ?? 0) || 0, 0), MAX_WAIT_MS);
     const read = () =>
       this.#rows<EventRow>("SELECT * FROM events WHERE seq > ? ORDER BY seq LIMIT ?", since, limit);
+    const cursor = query.partial === undefined ? undefined : String(query.partial);
+    const more = () => (cursor === undefined ? undefined : this.#partialAfter(cursor));
     let rows = read();
-    if (!rows.length && wait > 0) {
-      await this.#next(wait);
+    if (!rows.length && wait > 0 && !more()) {
+      await this.#next(wait, cursor !== undefined);
       // The session may have been purged meanwhile.
       if (!this.config()) throw codedError("ENOENT", "no such agent session");
       rows = read();
     }
     const events = rows.map(eventOf);
     const offset = events.length ? (events[events.length - 1]?.seq ?? since) : since;
-    return { events, offset, up_to_date: offset >= this.#offset() };
+    const upToDate = offset >= this.#offset();
+    // The answer being written comes after everything logged.
+    const partial = upToDate ? more() : undefined;
+    return { events, offset, up_to_date: upToDate, ...(partial ? { partial } : {}) };
   }
 
   async status(): Promise<SessionStatus> {

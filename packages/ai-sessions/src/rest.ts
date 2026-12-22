@@ -235,6 +235,7 @@ export async function handleSessionRest(
           // A reconnecting EventSource repeats the URL: its Last-Event-ID wins over `since`.
           since: Number(lastEventId ?? url.searchParams.get("since") ?? 0),
           turn: url.searchParams.get("turn") ?? undefined,
+          partial: url.searchParams.get("partial") === "true",
           keepAliveMs: options.keepAliveMs,
         });
       }

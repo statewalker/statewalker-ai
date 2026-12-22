@@ -58,7 +58,9 @@ export async function fakeModel(): Promise<FakeModel> {
       }),
     );
     res.writeHead(answer.status, Object.fromEntries(answer.headers));
-    res.end(await answer.text());
+    // As it comes: `PART` answers in two chunks.
+    if (answer.body) for await (const chunk of answer.body) res.write(chunk);
+    res.end();
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   const { port } = server.address() as AddressInfo;

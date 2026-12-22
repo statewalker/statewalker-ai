@@ -5,8 +5,10 @@
 //
 // One stream is one assistant message: the turns it follows, from a cursor, until each has ended.
 // - A turn's start and end are a step (`start-step`, `finish-step`).
-// - An assistant message item is a text part (`text-start`, `text-delta` with the whole text,
-//   `text-end`; the log holds whole items, no token deltas).
+// - An assistant message item is a text part (`text-start`, `text-delta`, `text-end`). While the
+//   model writes it, its text comes in deltas (the session's `partial`, which is not in the log);
+//   its item then brings the rest. One read after it was written is one delta. An answer given up
+//   for a fallback model's leaves its part as it was.
 // - A tool call and its result are a dynamic tool part (the tools run on the server, the UI does
 //   not define them): `tool-input-start`, `tool-input-available`, then `tool-output-available` or
 //   `tool-output-error`.
@@ -24,6 +26,7 @@ import { codedError } from "@statewalker/ai-access";
 import {
   type Delivery,
   type Item,
+  type PartialText,
   type SessionApi,
   type SessionEvent,
   TERMINAL_TURN_STATUSES,
@@ -343,11 +346,37 @@ export async function* uiMessageFrames(
             dynamic: true,
           };
 
+  /** The answer being written, as the stream has shown it: an open text part. */
+  let writing: { turn: string; id: string; text: string } | undefined;
+  let cursor = "";
+  function* stopWriting(): Generator<UIMessageChunk> {
+    if (writing) yield { type: "text-end", id: writing.id };
+    writing = undefined;
+  }
+  function* partialChunks(part: PartialText): Generator<UIMessageChunk> {
+    if (writing?.id !== part.id) {
+      yield* stopWriting();
+      writing = { turn: part.turn, id: part.id, text: "" };
+      yield { type: "text-start", id: part.id };
+    }
+    writing.text += part.text;
+    yield { type: "text-delta", id: part.id, delta: part.text };
+  }
+
   async function* itemChunks(item: Item): AsyncGenerator<UIMessageChunk> {
     switch (item.kind) {
       case "message":
         if (item.role === "assistant") {
           if (!item.text) return;
+          if (writing?.turn === item.turn && item.text.startsWith(writing.text)) {
+            const { id, text } = writing;
+            writing = undefined;
+            const rest = item.text.slice(text.length);
+            if (rest) yield { type: "text-delta", id, delta: rest };
+            yield { type: "text-end", id };
+            return;
+          }
+          yield* stopWriting();
           yield { type: "text-start", id: item.id };
           yield { type: "text-delta", id: item.id, delta: item.text };
           yield { type: "text-end", id: item.id };
@@ -449,8 +478,9 @@ export async function* uiMessageFrames(
         since,
         limit: PAGE,
         wait: upToDate ? keepAliveMs : 0,
+        partial: cursor,
       });
-      if (!page.events.length && upToDate) yield { idle: true };
+      if (!page.events.length && !page.partial && upToDate) yield { idle: true };
       for (const event of page.events as SessionEvent[]) {
         since = event.seq;
         if (event.type === "approval.requested" && !event.turn) {
@@ -466,12 +496,17 @@ export async function* uiMessageFrames(
         else if (event.type === "item.created")
           for await (const chunk of itemChunks(event.data as Item)) chunks.push(chunk);
         else if (TERMINAL.has(event.type)) {
+          if (writing?.turn === event.turn) chunks.push(...stopWriting());
           chunks.push(...flush(event.turn), { type: "finish-step" });
           ended.set(event.turn, event.data as TurnView);
           following.delete(event.turn);
         }
         if (chunks.length) yield { chunks, seq: event.seq };
         if (!following.size) break;
+      }
+      if (page.partial) {
+        cursor = page.partial.cursor;
+        if (following.has(page.partial.turn)) yield { chunks: [...partialChunks(page.partial)] };
       }
       upToDate = page.up_to_date;
       if (upToDate && !checked && following.size) {

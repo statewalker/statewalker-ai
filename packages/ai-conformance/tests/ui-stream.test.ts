@@ -151,6 +151,66 @@ describe.each(transports)("the AI SDK UI message stream over %s", (name, connect
     });
   });
 
+  it("streams an answer's text while the model writes it, as one text part and one item", async () => {
+    const ann = await as("ann");
+    const s = await ann.startSession({ project: "proj" });
+    const name = hold();
+    const stream = await send(ann.chat(s.id), s.id, [user(`PART ${name} one two three four`)]);
+    const [watched, whole] = stream.tee();
+    const collected = collect(whole);
+    const reader = watched.getReader();
+    const seen: UIMessageChunk[] = [];
+    while (seen.at(-1)?.type !== "text-delta") {
+      const next = await reader.read();
+      if (next.done) throw new Error("the stream ended before the model did");
+      seen.push(next.value);
+    }
+    // The model still writes: half of the text is there, in no item yet.
+    expect(seen.at(-1)).toMatchObject({ delta: "one two t" });
+    const [prompt] = (await ann.listItems(s.id)).items;
+    const running = await ann.getTurn(String(prompt?.turn));
+    expect(running).toMatchObject({ status: "running", partial: { text: "one two t" } });
+    expect(running.items.filter((i) => i.role === "assistant")).toEqual([]);
+    model.release(name);
+    void reader.cancel();
+    const { chunks, message } = await collected;
+    expect(chunks.filter((c) => c.type === "text-delta").map((c) => c.delta)).toEqual([
+      "one two t",
+      "hree four",
+    ]);
+    expect(message?.parts.filter((p) => p.type === "text")).toMatchObject([
+      { text: "one two three four", state: "done" },
+    ]);
+    const ended = await ann.getTurn(String(prompt?.turn));
+    expect(ended).not.toHaveProperty("partial");
+    expect(ended.items.filter((i) => i.role === "assistant").map((i) => i.text)).toEqual([
+      "one two three four",
+    ]);
+  });
+
+  it("keeps what the model had written when the user cancels, marked incomplete", async () => {
+    const bob = await as("bob");
+    const s = await bob.startSession({ project: "proj" });
+    const name = hold();
+    const accepted = await bob.postMessage(s.id, { content: `PART ${name} left here unsaid` });
+    await expect
+      .poll(async () => (await bob.getTurn(accepted.turn_id)).partial?.text, { timeout: 10_000 })
+      .toBe("left her");
+    await bob.cancelTurn(accepted.turn_id);
+    model.release(name);
+    const turn = await bob.waitTurn(accepted);
+    expect(turn.status).toBe("cancelled");
+    expect(turn).not.toHaveProperty("partial");
+    expect(turn.items.at(-1)).toMatchObject({
+      kind: "message",
+      role: "assistant",
+      text: "left her",
+      incomplete: true,
+    });
+    // The session goes on.
+    expect((await bob.sendMessage(s.id, { content: "hello" })).status).toBe("completed");
+  });
+
   it("shows a tool call and its result as a tool part", async () => {
     const bob = await as("bob");
     const s = await bob.startSession({ project: "proj" });
@@ -494,5 +554,38 @@ describe("the AI SDK UI message stream over REST", () => {
       type: "error",
       errorText: expect.stringMatching(/EAUTH|expired/i),
     });
+  });
+});
+
+describe("the answer being written on the session's event stream", () => {
+  it("comes as message.delta events when asked for, outside the log", async () => {
+    const token = await login(deployment, "fay-rest");
+    const fay = await restClient(deployment, token);
+    const s = await fay.startSession({ project: "proj" });
+    const watch = async (query: string) => {
+      const res = await deployment.fetch(
+        `/v1/sessions/${s.id}/events?turn=${accepted.turn_id}&since=${accepted.offset}${query}`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      const frames: { id?: string; event?: string; data?: string }[] = [];
+      for await (const frame of sseFrames(res.body as ReadableStream<Uint8Array>)) {
+        frames.push(frame);
+        if (frame.event === "message.delta") model.release("sse-part");
+      }
+      return frames;
+    };
+    const accepted = await fay.postMessage(s.id, { content: "PART sse-part one two three four" });
+    const [asked, plain] = await Promise.all([watch("&partial=true"), watch("")]);
+    const deltas = asked.filter((f) => f.event === "message.delta");
+    expect(deltas.length).toBeGreaterThan(0);
+    expect(deltas.every((f) => f.id === undefined)).toBe(true);
+    expect(JSON.parse(String(deltas[0]?.data))).toMatchObject({
+      turn: accepted.turn_id,
+      from: 0,
+      text: "one two t",
+    });
+    const logged = (frames: typeof asked) => frames.filter((f) => f.id).map((f) => [f.id, f.event]);
+    expect(logged(asked)).toEqual(logged(plain));
+    expect(plain.some((f) => f.event === "message.delta")).toBe(false);
   });
 });

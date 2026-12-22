@@ -1840,6 +1840,11 @@ class AgentSessionObject extends SessionHost<Env> {
       await userOf(this.env, config.user).recordBlocked(config.id, decision.request);
   }
 
+  /** Told by the Workspace DO's model gateway: more of the answer the model is writing. */
+  partialText(turn: string, part: { id: string; from: number; text: string }): void {
+    this.#core.partialText(turn, part);
+  }
+
   /** Told by the Workspace DO's gate: what auto mode's risk classifier may see of the session. */
   classifierItems() {
     return this.#core.classifierItems();
