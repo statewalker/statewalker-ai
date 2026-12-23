@@ -108,6 +108,52 @@ describe("the scripted model", () => {
     expect((await turn).message.content).toEqual([{ type: "text", text: "OK" }]);
   });
 
+  it("follows a script step by step: THEN, a thought, and a model that fails at one step", async () => {
+    const { ask, model } = setup();
+    const script = [
+      'THINK look first\nCALL read {"path":"/a.txt"}\nCALL read {"path":"/b.txt"}',
+      "THEN FAIL scripted 529\nSAY not reached",
+    ].join("\n");
+    const user = { role: "user", content: script, timestamp: 0 };
+    const first = await ask([user]);
+    const parts = first.message.content as Msg[];
+    expect(parts.find((p) => p.type === "thinking")).toMatchObject({ thinking: "look first" });
+    const calls = parts.filter((p) => p.type === "toolCall");
+    expect(calls.map((c) => c.arguments)).toEqual([{ path: "/a.txt" }, { path: "/b.txt" }]);
+    const results = calls.map((c) => ({
+      role: "toolResult",
+      toolCallId: c.id,
+      toolName: "read",
+      content: [{ type: "text", text: "x" }],
+      isError: false,
+      timestamp: 0,
+    }));
+    const second = await ask([user, first.message as never, ...results]);
+    expect(second.message.stopReason).toBe("error");
+    // The same step, asked of another model.
+    const other = await model.fetch(
+      new Request("http://scripted.invalid/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({
+          model: "other",
+          messages: [user, { role: "assistant" }, { role: "tool", content: "x" }],
+        }),
+      }),
+    );
+    expect(await other.json()).toMatchObject({
+      choices: [{ message: { content: "not reached" }, finish_reason: "stop" }],
+    });
+  });
+
+  it("stops an answer at the output limit, and drops one in the middle", async () => {
+    const { ask } = setup();
+    const cut = await ask([{ role: "user", content: "LENGTH one two", timestamp: 0 }]);
+    expect(cut.message.stopReason).toBe("length");
+    expect(cut.message.content).toEqual([{ type: "text", text: "one two" }]);
+    const broken = await ask([{ role: "user", content: "BREAK one two", timestamp: 0 }]);
+    expect(broken.message.stopReason).toBe("error");
+  });
+
   it("lists its models, as a provider's discovery endpoint", async () => {
     const model = scriptedModel();
     model.listed.push("a", "b");

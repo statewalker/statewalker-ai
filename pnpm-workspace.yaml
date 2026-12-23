@@ -56,6 +56,9 @@ catalog:
   zod: ^4.6.7
   # The OpenAI SDK: existing OpenAI clients drive the OpenAI projection (ai-conformance only).
   openai: 7.19.0
+  # The fake model APIs (Claude Messages, OpenAI Responses and Chat Completions) the harness's model
+  # requests are tested against (ai-conformance only).
+  "@copilotkit/aimock": 1.61.0
   # YAML front matter of agents and skills, and OpenAPI files written in YAML (ai-definitions).
   yaml: ^2.9.1
   # SigV4 for the S3 workspace backend's fetch-based client (ai-host-do).

@@ -18,6 +18,9 @@ catalogs:
     '@cloudflare/workers-types':
       specifier: ^5.20261107.1
       version: 5.20261117.1
+    '@copilotkit/aimock':
+      specifier: 1.61.0
+      version: 1.61.0
     '@earendil-works/chord':
       specifier: 1.8.0
       version: 1.8.0
@@ -292,6 +295,9 @@ importers:
 
   packages/ai-conformance:
     devDependencies:
+      '@copilotkit/aimock':
+        specifier: 'catalog:'
+        version: 1.61.0(vitest@5.0.3(@opentelemetry/api@1.10.0)(@types/node@26.6.4)(vite@8.3.2(@types/node@26.6.4)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
       '@earendil-works/pi-ai':
         specifier: 'catalog:'
         version: 1.8.0(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.9)(zod@4.6.7))(@smithy/signature-v4@5.7.5)(bufferutil@4.2.0)(google-auth-library@10.9.1)(undici@7.30.2)(ws@8.23.0(bufferutil@4.2.0))(zod@4.6.7)
@@ -1202,6 +1208,19 @@ packages:
 
   '@cloudflare/workers-types@5.20261117.1':
     resolution: {integrity: sha512-0Qg3kAn8DPRQLaT8ZkqCm6+2/ctc61zdWZqN/1JtlrXV+Db1fNwnjHBLz+/GB/yX+/JgdDAFs+fr8vYyC0w9aw==}
+
+  '@copilotkit/aimock@1.61.0':
+    resolution: {integrity: sha512-LyiTWqQJZLr+klpw8U93ss4oIhT+wkmUukPUQ8i6Nvf3XtL93eO8YK+a/TQppTD0fa8wRGFtWiiJ1VTuDePKaA==}
+    engines: {node: '>=20.15.0'}
+    hasBin: true
+    peerDependencies:
+      jest: '>=29'
+      vitest: '>=3'
+    peerDependenciesMeta:
+      jest:
+        optional: true
+      vitest:
+        optional: true
 
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
@@ -4750,6 +4769,10 @@ snapshots:
     optional: true
 
   '@cloudflare/workers-types@5.20261117.1': {}
+
+  '@copilotkit/aimock@1.61.0(vitest@5.0.3(@opentelemetry/api@1.10.0)(@types/node@26.6.4)(vite@8.3.2(@types/node@26.6.4)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))':
+    optionalDependencies:
+      vitest: 5.0.3(@opentelemetry/api@1.10.0)(@types/node@26.6.4)(vite@8.3.2(@types/node@26.6.4)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:

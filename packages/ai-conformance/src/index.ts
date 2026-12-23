@@ -35,6 +35,14 @@ export {
   type OtlpAttributes,
 } from "./otlp-collector.js";
 export { CELLD_IMAGE } from "./process-deployment.js";
+export {
+  type FakeProviders,
+  fakeProviders,
+  PIECE,
+  PROVIDER_APIS,
+  type ProviderApi,
+  type ProviderRequest,
+} from "./providers.js";
 export { type FakeRest, fakeRest, type RestRequest } from "./rest-server.js";
 export { type RpcSessionClient, rpcClient } from "./rpc-client.js";
 export {

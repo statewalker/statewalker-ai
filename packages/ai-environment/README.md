@@ -41,8 +41,12 @@ await engine.download("SmolLM2-360M-Instruct-q4f16_1-MLC", (p) => console.log(p.
 process with no network and no key, on Node, Bun, workerd and in a page (statewalker/statewalker-root#938).
 `CALL <tool> <json args>` answers that tool call, and the next request (carrying its result)
 answers `RESULT: <result>`; `FAIL` refuses; `HOLD <name>` waits until the test calls
-`release(name)`; `BIG` reports a context of 140000 tokens; `SAY <text>` answers the text word for word; anything
-else answers `OK`. It also
+`release(name)`; `PART <name> <text>` streams half of the text and waits the same way; `BIG` reports a
+context of 140000 tokens; `SAY <text>` answers the text word for word, `LENGTH <text>` stops at the
+output limit and `BREAK <text>` drops the connection halfway; anything else answers `OK`. A line
+`THEN <command>` says what to answer once the step before it has its tool results, so one message
+scripts several steps; before a command, a line `THINK <thought>` makes the answer reason first, and a
+line `FAIL <model> <status>` makes that model answer an HTTP error at that step. It also
 answers the harness's summarizer and risk classifier, and `fail(model, status)` makes a model
 answer an HTTP error so a test can watch the fallbacks. It is a local engine, so it serves the
 `local` provider's models:
@@ -57,6 +61,10 @@ installLocalEngine(model); // or new ModelGateway({ ..., local: model })
 // the user's message "CALL read {\"path\":\"/a.txt\"}" makes the model call `read`
 console.log(model.requests.map((r) => r.lastUserText));
 ```
+
+The conformance suite also serves this script on the providers' own APIs (Claude's Messages, OpenAI's
+Responses and Chat Completions), through [aimock](https://github.com/CopilotKit/aimock): see
+`fakeProviders()` in `packages/ai-conformance/src/providers.ts`.
 
 ### Layers prepared on demand
 
