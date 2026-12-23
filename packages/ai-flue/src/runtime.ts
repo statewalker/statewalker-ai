@@ -62,7 +62,7 @@ import type {
 } from "@statewalker/ai-sessions";
 import { type FilesApi, readFile } from "@statewalker/webrun-files";
 import { Bash, defineCommand } from "just-bash/browser";
-import { contextMessages } from "./context.js";
+import { type ContextMessage, contextMessages } from "./context.js";
 import { FilesFs } from "./files-fs.js";
 
 /**
@@ -323,6 +323,13 @@ const plain = (value: unknown) => JSON.parse(JSON.stringify(value ?? { messages:
 /** What each model call of a turn left for the answer's items: its metered usage, or nothing. */
 type Answer = { usage?: ModelUsage; skip?: true };
 
+/** An answer of the turn as the model gave it, and the prompt it was given to. */
+interface Reply {
+  message: ModelMessage;
+  /** The system prompt and tools of its request (`promptOf`). */
+  prompt: string;
+}
+
 /** A turn running on Flue: what its render, its model calls and its events reach. */
 interface LiveTurn {
   turn: FlueTurn;
@@ -336,6 +343,11 @@ interface LiveTurn {
   skills: unknown[];
   /** One entry per model call, taken by its answer's message (in order). */
   answers: Answer[];
+  /**
+   * The turn's answers that called tools, whole, by their call ids: the items leave out what the
+   * model thought, and a provider wants its own thinking back with the results.
+   */
+  replies: Map<string, Reply>;
   /** The names of the secrets each host tool call used, by tool call id (never the values). */
   secrets: Map<string, string[]>;
   outcome: TurnOutcome;
@@ -458,6 +470,31 @@ function systemOf(messages: Message[]): SystemMessage[] {
   ];
 }
 
+/** The tool calls of a message, as the key of `LiveTurn.replies`. */
+const callsOf = (content: unknown) =>
+  (Array.isArray(content) ? (content as Part[]) : [])
+    .filter((p) => p.type === "toolCall")
+    .map((p) => String(p.id))
+    .join("\n");
+
+/** What of the system messages a provider's thinking is bound to. */
+const promptOf = (systems: SystemMessage[]) =>
+  JSON.stringify(systems.map(({ timestamp: _, ...rest }) => rest));
+
+/**
+ * The turn's earlier answers with their thinking (statewalker/statewalker-ai#147). Claude is asked
+ * to continue from the thinking it signed before its tool calls, so an answer of its API goes back
+ * as it came, labelled with the model that gave it: pi drops the thinking for any other model (a
+ * fallback). It is signed for its prompt too: once the prompt or the tools changed, the answer
+ * goes back without it. Other APIs keep theirs on the provider's side or do not take it back.
+ */
+function withThinking(messages: ContextMessage[], live: LiveTurn, prompt: string) {
+  return messages.map((m) => {
+    const reply = m.role === "assistant" ? live.replies.get(callsOf(m.content)) : undefined;
+    return reply?.prompt === prompt ? { ...reply.message } : m;
+  });
+}
+
 /**
  * A complete answer as the stream of events a provider sends: Flue records the answer from them,
  * block by block, so each text, thinking and tool call block has its start, delta and end.
@@ -549,14 +586,20 @@ function gatewayStream(model: { id: string }, context: { messages: Message[] }, 
       ...live.items,
     ].map((item) => ({ type: "item", item: item as unknown as Item }) as ContextEntry),
   ];
+  const systems = systemOf(context.messages);
+  const prompt = promptOf(systems);
   const messages = [
-    ...systemOf(context.messages),
-    // Earlier answers are replayed as the gateway's: it may have served several models.
-    ...contextMessages(entries, {
-      api: "openai-completions",
-      provider: "gateway",
-      id: turn.model ?? "gateway",
-    }),
+    ...systems,
+    ...withThinking(
+      // Earlier answers are replayed as the gateway's: it may have served several models.
+      contextMessages(entries, {
+        api: "openai-completions",
+        provider: "gateway",
+        id: turn.model ?? "gateway",
+      }),
+      live,
+      prompt,
+    ),
   ];
   const maxTokens = (options as { maxTokens?: number } | undefined)?.maxTokens;
   const aborted = new Promise<ModelMessage>((resolve) => {
@@ -604,6 +647,9 @@ function gatewayStream(model: { id: string }, context: { messages: Message[] }, 
             failed(message.errorMessage ?? "error", last?.usage.outcome === "rate_limited"),
             {},
           ];
+        const calls = callsOf(message.content);
+        if (calls && message.api === "anthropic-messages")
+          live.replies.set(calls, { message, prompt });
         return [message, last ? { usage: last.usage } : {}];
       },
       (e: unknown): [ModelMessage, Answer] => [failed(String((e as Error)?.message ?? e)), {}],
@@ -1039,6 +1085,7 @@ export class FlueSession {
       steers: [],
       skills: [],
       answers: [],
+      replies: new Map(),
       secrets: new Map(),
       outcome,
       requests: 0,
