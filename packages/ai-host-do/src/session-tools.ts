@@ -60,6 +60,21 @@ export function harnessDefinition(tool: HostTool): ToolDefinition {
   });
 }
 
+/** An embedding host's own tool as a document (statewalker/statewalker-root#937). */
+export function hostDefinition(tool: HostTool): ToolDefinition {
+  return toolDefinition({
+    plugin: "host",
+    tool: tool.name,
+    name: tool.name,
+    source: "host",
+    description: tool.description,
+    action: tool.executionMode === "parallel" ? "read" : "write",
+    input: tool.parameters,
+    permission: "tools.use:host",
+    route: { kind: "host", entry: tool.name },
+  });
+}
+
 /** Read tools run in parallel with the rest of their batch; any other tool one call at a time. */
 export const executionModeOf = (d: ToolDefinition) =>
   d[TOOL_EXTENSION].action === "read" ? ("parallel" as const) : ("sequential" as const);

@@ -1,0 +1,30 @@
+{
+  // Another application's Worker that runs the harness inside its own deployment
+  // (statewalker/statewalker-root#936): the harness's six classes bound under the prefix AI_, its
+  // routes under /ai, and an embedding host (src/worker.ts) giving it the callers, files, members,
+  // model configuration and model key. No Issuer token, no WORKSPACE_BACKEND, no DEPLOYMENT_SECRETS.
+  "name": "ai-conformance-embedded-host",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "AI_ISSUER", "class_name": "Issuer" },
+      { "name": "AI_WORKSPACE", "class_name": "Workspace" },
+      { "name": "AI_USER", "class_name": "User" },
+      { "name": "AI_PROFILES", "class_name": "Profiles" },
+      { "name": "AI_AGENT", "class_name": "AgentSession" },
+      { "name": "AI_DATABASE", "class_name": "Database" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Issuer", "Workspace", "AgentSession"] },
+    { "tag": "v2", "new_sqlite_classes": ["User", "Profiles"] },
+    { "tag": "v3", "new_sqlite_classes": ["Database"] }
+  ],
+  "vars": {
+    "BINDING_PREFIX": "AI_",
+    "ROUTE_PREFIX": "/ai",
+    "TELEMETRY": "off"
+  }
+}

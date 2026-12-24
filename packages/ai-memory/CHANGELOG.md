@@ -1,5 +1,24 @@
 # @statewalker/ai-memory
 
+## 0.3.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-access crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies [edcde1e]
+  - @statewalker/ai-access@0.3.0
+
+## 0.2.1
+
+### Patch Changes
+
+- 1ac72fd: Depends on `@statewalker/webrun-files-composite` ^0.13.0, whose `overlay` and `cow` use OCI whiteouts (statewalker/statewalker-root#815).
+
 ## 0.2.0
 
 ### Minor Changes

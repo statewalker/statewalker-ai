@@ -9,7 +9,7 @@ import { approvalOf, type StoredCall } from "@statewalker/ai-environment";
 import type { HostTool } from "@statewalker/ai-flue";
 import { type AgentSessionConfig, fencedData, type TasksCall } from "@statewalker/ai-sessions";
 import type { Subscription, Task } from "@statewalker/shared-tasks";
-import type { Env } from "./env.js";
+import { type Env, workspaceOf } from "./env.js";
 
 export const TASKS_PUBLISH = "tasks_publish";
 export const TASKS_PEEK = "tasks_peek";
@@ -21,7 +21,7 @@ export const TASKS_TOOLS = [TASKS_PUBLISH, TASKS_PEEK, TASKS_TAKE, TASKS_REPLY] 
 export type TasksPort = (call: TasksCall) => Promise<unknown>;
 
 export function tasksPort(env: Env, config: AgentSessionConfig): TasksPort {
-  const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+  const workspace = workspaceOf(env, config.workspace);
   return (call) => workspace.tasks(config.capability, call);
 }
 

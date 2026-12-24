@@ -6,6 +6,8 @@
 // - "s3": an S3 bucket (WORKSPACE_S3_BUCKET, optional WORKSPACE_S3_ENDPOINT, _REGION, _PREFIX),
 //   under <prefix>/<workspace>/, with the keys WORKSPACE_S3_ACCESS_KEY_ID and
 //   WORKSPACE_S3_SECRET_ACCESS_KEY (secrets, never vars).
+// An embedding host that gives a workspace's files (./embedding-host.ts) takes the place of the
+// backend (statewalker/statewalker-root#936).
 // The store knows nothing of rights: only the gate in the Workspace DO calls it, and its
 // credentials never leave the DO.
 import { codedError } from "@statewalker/ai-access";
@@ -14,6 +16,7 @@ import type { FilesApi } from "@statewalker/webrun-files";
 import { MemFilesApi } from "@statewalker/webrun-files-mem";
 import { S3FilesApi } from "@statewalker/webrun-files-s3";
 import { SqliteFilesApi } from "@statewalker/webrun-files-sqlite";
+import { embeddingHost } from "./embedding-host.js";
 import type { Env } from "./env.js";
 import { FetchS3Client } from "./s3-client.js";
 
@@ -22,6 +25,9 @@ export async function mountWorkspace(
   storage: DurableObjectStorage,
   workspace: string,
 ): Promise<FilesApi> {
+  // An embedding host's own files, already narrowed by its rules (statewalker/statewalker-root#936).
+  const host = embeddingHost();
+  if (host?.files) return host.files(workspace, env);
   const backend = env.WORKSPACE_BACKEND || "sql";
   if (backend === "sql") {
     const files = new SqliteFilesApi(newDoSqliteDb(storage as never), { tablePrefix: "ws_fs_" });

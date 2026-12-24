@@ -95,6 +95,9 @@ export type ApprovalMethod =
   | "move"
   | "db"
   | "tool"
+  // An embedding host's tool call its gate asked about (statewalker/statewalker-root#937): the
+  // path is the tool's name, the content its arguments as JSON.
+  | "host"
   | "limit"
   | "memory"
   // Publishing a task or a reply (statewalker/statewalker-root#206): the path is the subject.

@@ -1,6 +1,6 @@
 {
   "name": "@statewalker/ai-environment",
-  "version": "0.2.0",
+  "version": "0.5.1",
   "license": "MIT",
   "description": "The environment contract: files, databases, search, exec, tools, model gateway, store and attenuate; the gated file view, executors, the model gateway and secrets.",
   "homepage": "https://github.com/statewalker/statewalker-ai/tree/main/packages/ai-environment#readme",
@@ -19,7 +19,8 @@
     "./webllm": "./src/webllm.ts",
     "./code-engines": "./src/code-engines.ts",
     "./pyodide": "./src/pyodide.ts",
-    "./wasmer": "./src/wasmer.ts"
+    "./wasmer": "./src/wasmer.ts",
+    "./scripted-model": "./src/scripted-model.ts"
   },
   "files": [
     "dist",
@@ -58,6 +59,11 @@
         "types": "./dist/wasmer.d.ts",
         "import": "./dist/wasmer.js",
         "default": "./dist/wasmer.js"
+      },
+      "./scripted-model": {
+        "types": "./dist/scripted-model.d.ts",
+        "import": "./dist/scripted-model.js",
+        "default": "./dist/scripted-model.js"
       }
     }
   },
@@ -70,7 +76,11 @@
     "@earendil-works/pi-ai": "catalog:",
     "@statewalker/ai-access": "workspace:^",
     "@statewalker/db-api": "catalog:",
+    "@statewalker/vcs-core": "catalog:",
+    "@statewalker/vcs-images": "catalog:",
+    "@statewalker/vcs-store-files": "catalog:",
     "@statewalker/webrun-files": "catalog:",
+    "@statewalker/webrun-files-composite": "catalog:",
     "@statewalker/webrun-files-mem": "catalog:",
     "@statewalker/webrun-files-rpc": "catalog:",
     "@statewalker/webrun-files-sqlite": "catalog:",
@@ -82,7 +92,12 @@
     "typescript": "catalog:",
     "vitest": "catalog:",
     "@statewalker/db-sqlite-do": "catalog:",
-    "fast-check": "catalog:"
+    "fast-check": "catalog:",
+    "@statewalker/webrun-light-container": "catalog:",
+    "quickjs-emscripten-core": "catalog:",
+    "@jitl/quickjs-wasmfile-release-asyncify": "catalog:",
+    "@statewalker/webrun-files-node": "catalog:",
+    "@statewalker/webrun-biscuit": "catalog:"
   },
   "engines": {
     "node": ">=22.13"
