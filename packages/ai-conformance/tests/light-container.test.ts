@@ -5,6 +5,8 @@
 // own Python. A file the session can't see answers `PermissionError`; each run is charged as
 // `executor_cpu_ms:light-container`. Against the harness's own deployment, with the scripted
 // model, over REST and RPC.
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   CAN,
@@ -48,6 +50,8 @@ const transports: [string, Connect][] = [
 
 let model: FakeModel;
 let deployment: Deployment;
+let server: Server;
+let requests = 0;
 
 const SCRIPTS = {
   "rw.py": [
@@ -66,10 +70,22 @@ const SCRIPTS = {
     "    print('FileNotFoundError')",
     "    sys.exit(4)",
   ].join("\n"),
+  "net.py": [
+    "import sys, urllib.request",
+    "try:",
+    "    print('reached', urllib.request.urlopen(sys.argv[1], timeout=5).status)",
+    "except Exception as e:",
+    "    print('no network:', type(e).__name__)",
+  ].join("\n"),
 };
 
 beforeAll(async () => {
   model = await fakeModel();
+  server = createServer((_, res) => {
+    requests++;
+    res.end("ok");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   deployment = await startDeployment(HOST, {
     MODELS: model.deploymentModels(),
     DEV_LOGIN: "true",
@@ -91,6 +107,9 @@ beforeAll(async () => {
     for (const [name, text] of Object.entries(SCRIPTS)) files[`/lc-${t}/${name}`] = text;
     files[`/lc-other-${t}/.system/access`] = JSON.stringify({ [`ann-${t}`]: "owner" });
     files[`/lc-other-${t}/secret.txt`] = "not yours";
+    // A project the user is no member of.
+    files[`/lc-bob-${t}/.system/access`] = JSON.stringify({ [`bob-${t}`]: "owner" });
+    files[`/lc-bob-${t}/secret.txt`] = "not yours";
   }
   await seed(deployment, ADMIN_KEY, files);
 }, 120_000);
@@ -98,6 +117,7 @@ afterAll(async () => {
   for (const s of sockets) s.close();
   await deployment?.close();
   await model?.close();
+  server?.close();
 });
 
 const call = (tool: string, args: unknown) => `CALL ${tool} ${JSON.stringify(args)}`;
@@ -143,16 +163,49 @@ describe.each(transports)("the light container over %s", (name, connect) => {
   );
 
   it.runIf(CAN.lightContainer)(
-    "sees nothing of a project the session is not in: its files are absent, not refused",
+    "sees nothing of a project the user is not in: its files are absent, not refused",
     async () => {
       const ann = await as("ann");
       const s = await ann.startSession({ project });
       const turn = await ann.sendMessage(s.id, {
-        content: bash(`python peek.py /lc-other-${t}/secret.txt`),
+        content: bash(`python peek.py /lc-bob-${t}/secret.txt`),
       });
       expect(outputOf(turn)).toContain("FileNotFoundError");
       expect(outputOf(turn)).not.toContain("not yours");
       expect(outputOf(turn)).toContain("exited with code 4");
+    },
+    60_000,
+  );
+
+  // Refused per operation (JSPI); absent where the files are copied in (Node before 24).
+  it.runIf(CAN.lightContainer)(
+    "reads nothing of the user's other projects, nor whether a file is there",
+    async () => {
+      const ann = await as("ann");
+      const s = await ann.startSession({ project });
+      const peek = async (file: string) =>
+        outputOf(
+          await ann.sendMessage(s.id, { content: bash(`python peek.py /lc-other-${t}/${file}`) }),
+        );
+      const there = await peek("secret.txt");
+      expect(there).toMatch(/^(PermissionError|FileNotFoundError)\n/);
+      expect(there).not.toContain("not yours");
+      expect(await peek("missing.txt")).toBe(there);
+    },
+    60_000,
+  );
+
+  it.runIf(CAN.lightContainer)(
+    "reaches no network from python",
+    async () => {
+      const ann = await as("ann");
+      const s = await ann.startSession({ project });
+      const { port } = server.address() as AddressInfo;
+      const turn = await ann.sendMessage(s.id, {
+        content: bash(`python net.py http://127.0.0.1:${port}/`),
+      });
+      expect(outputOf(turn)).toContain("no network:");
+      expect(requests).toBe(0);
     },
     60_000,
   );

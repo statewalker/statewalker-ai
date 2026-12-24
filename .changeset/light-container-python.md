@@ -8,4 +8,5 @@
 view called back per operation (`@statewalker/webrun-light-container`), charged as
 `executor_cpu_ms:light-container`. A runtime's host installs its engine with
 `installLightContainerEngines({ python })` (CellB: CPython for WASI); `EXECUTORS.python` takes
-`light-container`, and `pyodide` or `wasmer` keep the engines.
+`light-container`, and `pyodide` or `wasmer` keep the engines. A light container has no network: a
+deployment whose python scripts use `pyfetch` sets `EXECUTORS.python` to `pyodide`.
