@@ -190,7 +190,9 @@ describe.each(transports)("the light container over %s", (name, connect) => {
       const there = await peek("secret.txt");
       expect(there).toMatch(/^(PermissionError|FileNotFoundError)\n/);
       expect(there).not.toContain("not yours");
-      expect(await peek("missing.txt")).toBe(there);
+      // The same answer, but for the path a runtime's traceback names.
+      const missing = await peek("missing.txt");
+      expect(missing.replaceAll("missing.txt", "secret.txt")).toBe(there);
     },
     60_000,
   );
