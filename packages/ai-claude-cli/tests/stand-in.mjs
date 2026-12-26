@@ -2,6 +2,7 @@
 // `claude -p --output-format stream-json` prints. The prompt says what:
 //   VALUE <json>   answers that value, held to a schema     FAIL        a refused sign-in
 //   SEEN           what it was started with                 HANG        writes a word, then waits
+//   AGAIN          writes a word, then its whole answer
 // and anything else is said back, a word at a time.
 import { readFileSync } from "node:fs";
 import { text } from "node:stream/consumers";
@@ -28,6 +29,11 @@ const value = /VALUE (\{.*\})/.exec(prompt)?.[1];
 if (prompt.includes("HANG")) {
   say("wait");
   setTimeout(() => {}, 60_000);
+} else if (prompt.includes("AGAIN")) {
+  say("one ");
+  say("one ");
+  say("two");
+  print({ ...result, result: "one two" });
 } else if (prompt.includes("FAIL"))
   print({ ...result, is_error: true, api_error_status: 401, result: "Not signed in" });
 else if (schema && value) print({ ...result, result: value, structured_output: JSON.parse(value) });

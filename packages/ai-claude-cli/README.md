@@ -70,6 +70,8 @@ real one a few short questions, on Haiku (`CLAUDE_MODEL` names another).
   system prompt (the folder, the date).
 - **It guards what it spends.** It listens on 127.0.0.1, refuses requests that come from a web page
   (one open in your browser reaches the port too), and refuses every request once the CLI's
-  estimates reach the budget. Requests already running may go over it.
+  estimates reach the budget. Requests already running may go over it. A request cut off (its
+  client left, or ten minutes passed) never tells its cost: it counts as the dearest so far, $0.10
+  at least.
 - **Not published.** It is a tool of this repository's checkout, private until a package elsewhere
   needs it from npm.

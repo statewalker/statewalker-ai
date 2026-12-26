@@ -42,6 +42,22 @@ it("keeps a tool schema's references to itself", () => {
   expect(properties).toEqual({ root: { $ref: `${at}/$defs/node` }, all: { $ref: at } });
 });
 
+it("leaves out names and dialects, which the CLI refuses, but not a property called so", () => {
+  const schema = {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $id: "x",
+    type: "object",
+    properties: { $id: { type: "string" }, next: { $ref: "#" } },
+  };
+  const { $schema, $id, ...rest } = schema;
+  const format = { type: "json_schema", json_schema: { schema } };
+  expect(promptOf({ messages, response_format: format }).schema).toEqual(rest);
+  const [a] = callsOf({ tools: [f("a", schema), f("b", schema)] }).items.anyOf;
+  expect(a.properties.arguments).not.toHaveProperty("$id");
+  expect(a.properties.arguments).not.toHaveProperty("$schema");
+  expect(a.properties.arguments.properties.$id).toEqual({ type: "string" });
+});
+
 it("refuses tools together with a JSON answer, and a request with nothing said", () => {
   expect(() =>
     promptOf({ messages, tools: [f("a")], response_format: { type: "json_object" } }),

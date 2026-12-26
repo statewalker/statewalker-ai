@@ -34,6 +34,8 @@ export interface ClaudeEndpoint {
 const ALIASES = ["haiku", "sonnet", "opus", "fable"];
 const isClaude = (name: string) => ALIASES.includes(name) || /^claude-[\w.-]+$/.test(name);
 const MAX_BODY = 32 * 1024 * 1024;
+/** What a run cut off counts for at least, in dollars. */
+const CUT_OFF = 0.1;
 
 async function bodyOf(req: IncomingMessage): Promise<ChatRequest> {
   const chunks: Buffer[] = [];
@@ -63,6 +65,7 @@ export async function claudeEndpoint(options: ClaudeEndpointOptions = {}): Promi
   if (!isClaude(usual)) throw new Error(`not a model of Claude: ${usual}`);
   const cli = await claudeCli(command, atOnce);
   const spent = { requests: 0, dollars: 0 };
+  let dearest = CUT_OFF;
 
   /** Asks within the budget, and counts what it cost. */
   const ask: Ask = (model, prompt, how) =>
@@ -74,7 +77,9 @@ export async function claudeEndpoint(options: ClaudeEndpointOptions = {}): Promi
         spent.requests++;
       },
       onCost(dollars) {
-        spent.dollars += dollars;
+        // A run cut off was paid for too: as much as the dearest so far.
+        dearest = Math.max(dearest, dollars ?? 0);
+        spent.dollars += dollars ?? dearest;
       },
     });
 
@@ -113,14 +118,14 @@ export async function claudeEndpoint(options: ClaudeEndpointOptions = {}): Promi
     const left = new AbortController();
     res.on("close", () => left.abort());
 
-    let written = false;
+    let written = "";
     const answer = await ask(model, prompt, {
       signal: left.signal,
       ...(request.stream
         ? {
             onText(text: string) {
               open();
-              written = true;
+              written += text;
               delta({ content: text });
             },
           }
@@ -144,7 +149,11 @@ export async function claudeEndpoint(options: ClaudeEndpointOptions = {}): Promi
       return;
     }
     open();
-    if (content && !written) delta({ content });
+    // The CLI starts its answer again when its connection breaks: what was sent is then wrong.
+    if (!(content ?? "").startsWith(written))
+      throw new RequestError("the answer began again after a part was sent", 500, "server_error");
+    const rest = (content ?? "").slice(written.length);
+    if (rest) delta({ content: rest });
     if (calls.length) delta({ tool_calls: calls.map((call, index) => ({ index, ...call })) });
     delta({}, finish);
     if (request.stream_options?.include_usage) send({ choices: [], usage });

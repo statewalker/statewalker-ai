@@ -27,8 +27,11 @@ export interface Answer {
 export interface AskOptions {
   /** Called when its turn comes, before the CLI starts; what it throws refuses the request. */
   onStart?(): void;
-  /** Hears the CLI's estimate of the cost in dollars, a failed run's too, before the next starts. */
-  onCost?(dollars: number): void;
+  /**
+   * Hears the CLI's estimate of the cost in dollars, a failed run's too, before the next starts;
+   * nothing for a run cut off (its client left, or its time was up), which never told its cost.
+   */
+  onCost?(dollars: number | undefined): void;
   /** Hears the text as it is written. */
   onText?(delta: string): void;
   /** Ends the CLI. */
@@ -137,13 +140,20 @@ async function run(
   // A prompt that starts with "/" would be a command to the CLI.
   child.stdin.end(/^\s*\//.test(prompt.text) ? `The message:\n\n${prompt.text}` : prompt.text);
   await new Promise<void>((done, failed) => {
-    child.on("error", (e) =>
-      failed(signal?.aborted ? e : failure(`${program} did not start: ${e.message}`)),
-    );
+    child.on("error", (e) => {
+      if (signal?.aborted) {
+        onCost?.(undefined);
+        failed(e);
+      } else failed(failure(`${program} did not start: ${e.message}`));
+    });
     child.on("close", () => done());
   });
   read(rest);
 
+  if (!result && child.killed) {
+    onCost?.(undefined);
+    throw failure(`${program} was still writing after ${TIMEOUT_MS / 60_000} minutes`);
+  }
   if (!result) throw failure(`${program} gave no answer: ${other.trim().slice(0, 500)}`);
   onCost?.(result.total_cost_usd ?? 0);
   if (result.is_error || (result.subtype && result.subtype !== "success"))

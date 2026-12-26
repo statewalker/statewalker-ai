@@ -176,6 +176,17 @@ describe("refusals", () => {
     ).rejects.toMatchObject({ status: 500 });
   });
 
+  it("fails a stream whose answer began again after a part was sent", async () => {
+    const client = await start();
+    const whole = await client.chat.completions.create(ask("AGAIN"));
+    expect(whole.choices[0]?.message.content).toBe("one two");
+    const read = async () => {
+      const stream = await client.chat.completions.create({ ...ask("AGAIN"), stream: true });
+      for await (const _ of stream);
+    };
+    await expect(read()).rejects.toThrow(/began again/);
+  });
+
   it("refuses what it cannot do instead of leaving it out", async () => {
     const client = await start();
     const image = { type: "image_url" as const, image_url: { url: "data:," } };
@@ -236,8 +247,9 @@ describe("refusals", () => {
     const client = await start({ atOnce: 1 });
     const stream = await client.chat.completions.create({ ...ask("HANG"), stream: true });
     for await (const chunk of stream) if (chunk.choices[0]?.delta.content) break;
-    // The only place is free again.
+    // The only place is free again, and what it may have cost is counted.
     const next = await client.chat.completions.create(ask("Next"));
     expect(next.choices[0]?.message.content).toBe("Next");
+    expect(endpoint.spent).toEqual({ requests: 2, dollars: 0.6 });
   });
 });

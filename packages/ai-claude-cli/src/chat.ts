@@ -66,17 +66,22 @@ function transcript(messages: Message[]): string {
   return `The conversation so far, one message a line:\n\n${lines.join("\n")}\n\nGive the assistant's next message.`;
 }
 
-/** A schema moved into another at `path`: its references to itself follow. */
+/**
+ * A schema moved into another at `path`: its references to itself follow, and it loses its name and
+ * its dialect, as the CLI refuses two schemas of one name and every dialect but its own.
+ */
 function moved(schema: unknown, path: string): unknown {
   if (Array.isArray(schema)) return schema.map((s) => moved(s, path));
   if (!schema || typeof schema !== "object") return schema;
   return Object.fromEntries(
-    Object.entries(schema).map(([key, value]) => [
-      key,
-      key === "$ref" && typeof value === "string" && value.startsWith("#")
-        ? path + value.slice(1)
-        : moved(value, path),
-    ]),
+    Object.entries(schema)
+      .filter(([key, value]) => !(typeof value === "string" && ["$id", "$schema"].includes(key)))
+      .map(([key, value]) => [
+        key,
+        key === "$ref" && typeof value === "string" && value.startsWith("#")
+          ? path + value.slice(1)
+          : moved(value, path),
+      ]),
   );
 }
 
@@ -126,7 +131,8 @@ function callsSchema(request: ChatRequest): object | undefined {
 function formatSchema({ response_format: format }: ChatRequest): object | undefined {
   if (!format?.type || format.type === "text") return undefined;
   if (format.type === "json_object") return { type: "object" };
-  if (format.type === "json_schema" && format.json_schema?.schema) return format.json_schema.schema;
+  if (format.type === "json_schema" && format.json_schema?.schema)
+    return moved(format.json_schema.schema, "#") as object;
   throw new RequestError(`response_format is not supported: ${format.type}`);
 }
 
