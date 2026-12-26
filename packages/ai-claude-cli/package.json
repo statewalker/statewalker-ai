@@ -1,0 +1,26 @@
+{
+  "name": "@statewalker/ai-claude-cli",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "The Claude CLI as an OpenAI-compatible endpoint on this machine: a real model for tests, on the sign-in of whoever starts it.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "openai": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
