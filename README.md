@@ -27,6 +27,7 @@ packages/
   ai-openai-compat/  OpenAI projection
   ai-uhp/            UHP projection
   ai-uhp-client/     remote agent sessions over UHP
+  ai-claude-cli/     (private) the Claude CLI as an OpenAI-compatible endpoint on your machine, for tests
   ai-conformance/    (private) conformance suite: deployments on CellB (Node, Chromium), CellD and
                      workerd, the scripted model, the threat-table check
 ```

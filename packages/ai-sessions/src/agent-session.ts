@@ -226,6 +226,7 @@ function callOf(stored: StoredAction): ActionCall {
     stored.method === "append" ||
     stored.method === "db" ||
     stored.method === "tool" ||
+    stored.method === "host" ||
     stored.method === "memory" ||
     stored.method === "tasks" ||
     stored.method === "changeset" ||
@@ -1289,7 +1290,11 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
         const request = (done as { $approval: ApprovalRequest }).$approval;
         pending.set(request.id, { request, stored: item.stored });
       } else if (
-        (method === "tool" || method === "memory" || method === "tasks" || method === "run") &&
+        (method === "tool" ||
+          method === "host" ||
+          method === "memory" ||
+          method === "tasks" ||
+          method === "run") &&
         done &&
         typeof done === "object" &&
         "output" in done

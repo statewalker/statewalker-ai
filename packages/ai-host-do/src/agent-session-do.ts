@@ -84,13 +84,21 @@ import {
   runDatabaseAction,
   runStoredDatabaseCall,
 } from "./db-tools.js";
-import { agentOf, blockSizeOf, type Env, userOf } from "./env.js";
+import { embeddingHost } from "./embedding-host.js";
+import { agentOf, blockSizeOf, type Env, userOf, workspaceOf } from "./env.js";
+import { gateCall, HOST_METHOD, hostSessionOf, hostToolsOf, runHooksOnce } from "./host-tools.js";
 import { lightContainerOffered, runInLightContainer } from "./light-container-runner.js";
 import { refusal, SessionLimits, type WarningView, warningView } from "./limits-host.js";
 import { MEMORY_TOOL, memoryHost, memoryTool, runStoredMemoryCall } from "./memory-tool.js";
 import { bundleNodeScript, runNodeScript } from "./node-runner.js";
 import { SESSION_SEARCH_TOOL, sessionSearchOf, sessionSearchTool } from "./session-search-tool.js";
-import { answerMcp, executionModeOf, harnessDefinition, pluginHostTool } from "./session-tools.js";
+import {
+  answerMcp,
+  executionModeOf,
+  harnessDefinition,
+  hostDefinition,
+  pluginHostTool,
+} from "./session-tools.js";
 import { AGENT_START, agentStartTool, outcomeOf, type SubAgentHost } from "./sub-agents.js";
 import { runStoredTasksCall, TASKS_TOOLS, tasksPort, tasksTools } from "./tasks-tool.js";
 import { telemetryOf } from "./telemetry-host.js";
@@ -159,7 +167,7 @@ async function runChild(
 
 /** The database gate as a holder of `capability` reaches it, in its own project. */
 function databaseHost(env: Env, config: AgentSessionConfig, capability: string): DatabaseHost {
-  const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+  const workspace = workspaceOf(env, config.workspace);
   return {
     call: (req) => workspace.databaseCall(capability, req),
     manage: (req) => workspace.manageDatabase(capability, req),
@@ -218,13 +226,14 @@ async function modelSpan(
 }
 
 /**
- * Whether this runtime's Worker Loader runs approved bundles only (#94): CellB on Node, where a
- * loaded isolate is a thread of the host's own process. Its user agent is Node's; workerd's,
- * Deno's (CellD) and browsers' are their own.
+ * Whether this runtime's Worker Loader runs approved bundles only (#94): CellB on Node or on Bun
+ * (statewalker/statewalker-root#938), where a loaded isolate is a thread of the host's own
+ * process. Their user agents are Node's and Bun's; workerd's, Deno's (CellD) and browsers' are
+ * their own.
  */
 function isolatesApprovedOnly(): boolean {
   const ua = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? "";
-  return /^Node\.js\//.test(ua);
+  return /^(Node\.js|Bun)\//.test(ua);
 }
 
 /** How long an engine instance waits for its session's next run before it is closed. */
@@ -313,9 +322,10 @@ export class AgentSession extends DurableObject<Env> {
     onApproval: (request: ApprovalRequest, call: StoredCall) => void,
     turn?: string,
     emit?: (item: ItemInput) => void,
+    signal?: AbortSignal,
   ) {
     const env = this.env;
-    const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(env, config.workspace);
     const within = (name: string) => !config.tools || config.tools.includes(name);
     // `agent.start` only for an agent whose definition lists sub-agents the user may use.
     const delegates = (config.run?.agents ?? []).length > 0;
@@ -329,13 +339,24 @@ export class AgentSession extends DurableObject<Env> {
     const set = (await workspace.sessionTools(config.capability, named)) as unknown as {
       harness: string[];
       tools: ToolDefinition[];
+      mode: string;
     };
     const plugins = set.tools.filter((d) => within(d[TOOL_EXTENSION].name));
-    const offered = [
+    const ours = [
       ...TRACER_TOOLS.filter(within),
       ...set.harness,
       ...plugins.map((d) => d[TOOL_EXTENSION].name),
     ];
+    // An embedding host's own tools (#937), beside ours: a name the session has is ours.
+    const hosted = await hostToolsOf(
+      embeddingHost(),
+      hostSessionOf(config),
+      env,
+      (name) => within(name) && !ours.includes(name),
+      turn,
+      signal,
+    );
+    const offered = [...ours, ...hosted.map((t) => t.name)];
     // The project's databases, at the gate with the session's capability (#136).
     const harness: HostTool[] = [
       ...databaseTools(databaseHost(env, config, config.capability), onApproval),
@@ -386,11 +407,12 @@ export class AgentSession extends DurableObject<Env> {
         },
       ),
     );
-    const hostTools = [...harness, ...pluginTools];
+    const hostTools = [...harness, ...pluginTools, ...hosted];
     // What a tool call's span says of its tool (statewalker/statewalker-root#182): its kind, and
     // for a plugin tool the permission that grants it.
     const kinds = new Map<string, Record<string, string>>([
       ...harness.map((t) => [t.name, { "tool.kind": "harness" }] as const),
+      ...hosted.map((t) => [t.name, { "tool.kind": "host" }] as const),
       ...plugins.map(
         (d) =>
           [
@@ -402,8 +424,9 @@ export class AgentSession extends DurableObject<Env> {
     return {
       offered,
       hostTools,
+      mode: set.mode,
       toolAttributes: (name: string) => kinds.get(name) ?? { "tool.kind": "files" },
-      definitions: [...harness.map(harnessDefinition), ...plugins],
+      definitions: [...harness.map(harnessDefinition), ...plugins, ...hosted.map(hostDefinition)],
     };
   }
 
@@ -473,16 +496,34 @@ export class AgentSession extends DurableObject<Env> {
     // A remote session is offered none of our tools (#144).
     const set = async () =>
       config.run?.remote
-        ? { definitions: [] as ToolDefinition[], hostTools: [] as HostTool[] }
+        ? {
+            definitions: [] as ToolDefinition[],
+            hostTools: [] as HostTool[],
+            mode: "",
+            toolAttributes: (_name: string): Record<string, string> => ({}),
+          }
         : this.#tools(config, () => {});
     return answerMcp(message, {
       tools: async () => (await set()).definitions,
       call: async (d, args) => {
-        const tool = (await set()).hostTools.find((t) => t.name === d[TOOL_EXTENSION].name);
-        if (!tool)
-          throw new Error(
-            `EACCES: the tool '${d[TOOL_EXTENSION].name}' is not offered to this session`,
-          );
+        const name = d[TOOL_EXTENSION].name;
+        const now = await set();
+        const tool = now.hostTools.find((t) => t.name === name);
+        if (!tool) throw new Error(`EACCES: the tool '${name}' is not offered to this session`);
+        // An embedding host's rules on tool calls (#937): a call here cannot wait on an approval.
+        const gated = await gateCall(
+          embeddingHost(),
+          {
+            ...hostSessionOf(config),
+            tool: name,
+            args,
+            kind: now.toolAttributes(name)["tool.kind"] ?? "files",
+            mode: now.mode,
+          },
+          this.env,
+          { replayable: false, unattended: !!config.unattended },
+        );
+        if (gated !== undefined) return { output: gated, isError: true };
         const r = await tool.execute(args);
         return {
           output: r.output,
@@ -510,7 +551,7 @@ export class AgentSession extends DurableObject<Env> {
       emit?: (item: ItemInput) => void,
       onApproval?: OnApproval,
     ): ModelPort => {
-      const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+      const workspace = workspaceOf(env, config.workspace);
       return {
         request: async (call) => {
           try {
@@ -597,14 +638,26 @@ export class AgentSession extends DurableObject<Env> {
           this.ctx.waitUntil(running.catch(() => {}));
           return running;
         }
-        const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+        const workspace = workspaceOf(env, config.workspace);
         // `node`, `python` and the deployment's programs in the `bash` tool (#142).
         const code = this.#codePort(config, turn, onApproval, emit);
         // The session's tool set now: exactly what its MCP endpoint lists (#129).
-        const set = await this.#tools(config, onApproval, turn, emit);
+        const set = await this.#tools(config, onApproval, turn, emit, signal);
+        // An embedding host's run hooks and rules on tool calls (#937), before ours.
+        const host = embeddingHost();
+        const who = hostSessionOf(config);
+        const hooks = runHooksOnce(host, who, turn, env);
+        const replayable = new Set(set.hostTools.map((t) => t.name));
         // Memory, primed at the session's start and after each compaction (#157).
         const memory = await this.#priming(config, context, emit);
-        const instructions = [config.run?.instructions, memory.instructions, memory.data]
+        // The embedding host's instructions for the session, after the agent's own (#941).
+        const hostInstructions = await host?.instructions?.(who, env);
+        const instructions = [
+          config.run?.instructions,
+          hostInstructions,
+          memory.instructions,
+          memory.data,
+        ]
           .filter((x) => x?.trim())
           .join("\n\n");
         return this.#flueOf(config.id).run(
@@ -640,7 +693,28 @@ export class AgentSession extends DurableObject<Env> {
             // not run, and the agent carries on with the refusal.
             telemetry: telemetryOf(env, "agent"),
             toolAttributes: set.toolAttributes,
-            admitTool: async (name) => {
+            admitTool: async (name, args) => {
+              const kind = set.toolAttributes(name)["tool.kind"] ?? "files";
+              // A turn waiting on an approval runs no further host tool of its batch (as plugin,
+              // memory and database tools don't): it ends at the pending call.
+              if (kind === "host" && waiting?.())
+                return "waiting on the user's approval: this call was not run";
+              const hooked = await hooks();
+              if (hooked !== undefined) return hooked;
+              const gated = await gateCall(
+                host,
+                {
+                  ...who,
+                  turn,
+                  tool: name,
+                  args,
+                  kind,
+                  mode: set.mode,
+                },
+                env,
+                { replayable: replayable.has(name), unattended: !!config.unattended, onApproval },
+              );
+              if (gated !== undefined) return gated;
               try {
                 const crossed = await this.#charge(config, "tool_calls", 1, turn, { tool: name });
                 for (const warning of crossed) emit({ kind: "limit_warning", warning });
@@ -716,7 +790,8 @@ export class AgentSession extends DurableObject<Env> {
         }
         if (call.method === "db")
           return runStoredDatabaseCall(databaseHost(env, config, config.capability), call);
-        const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+        if (call.method === HOST_METHOD) return this.#runHostGated(config, call, turn);
+        const workspace = workspaceOf(env, config.workspace);
         if (call.method === "tool") {
           // An approved tool call runs again at the workspace, re-checked against the current set.
           try {
@@ -763,10 +838,7 @@ export class AgentSession extends DurableObject<Env> {
       cancelApprovals: (config, ids) => userOf(env, config.user).cancelApprovals(config.id, ids),
       // A rewind's revert of files, at the gate (#191).
       revertFiles: (config, scope) =>
-        env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace)).revertFiles(
-          config.capability,
-          scope,
-        ),
+        workspaceOf(env, config.workspace).revertFiles(config.capability, scope),
       // An answer here continues the parent's turn waiting on it through agent.start (#88).
       subAgentAnswered: (config, approval, decision) =>
         agentOf(env, String(config.parent)).subAgentAnswered(approval, decision),
@@ -780,7 +852,7 @@ export class AgentSession extends DurableObject<Env> {
       // An unattended session's turn ended: a trigger's fire acks its tasks (#207).
       onTurnEnded: async (config, turn) => {
         if (!config.unattended) return;
-        const told = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace))
+        const told = workspaceOf(env, config.workspace)
           .triggerTurnEnded(config.capability, {
             id: turn.id,
             status: turn.status,
@@ -907,6 +979,55 @@ export class AgentSession extends DurableObject<Env> {
   }
 
   /**
+   * Runs a tool call the embedding host's gate asked about, once the user approved it (#937):
+   * the tool of the session's current set with that name, with the stored arguments, past the
+   * host's gate (the user answered it) but not past the tool's own checks: a plugin tool's call
+   * the mode asks about waits on that approval in turn.
+   */
+  async #runHostGated(
+    config: AgentSessionConfig,
+    call: StoredCall,
+    turn?: string,
+  ): Promise<unknown> {
+    let asked: ApprovalRequest | undefined;
+    const set = await this.#tools(
+      config,
+      (request) => {
+        asked ??= request;
+      },
+      turn,
+    );
+    const tool = set.hostTools.find((t) => t.name === call.path);
+    if (!tool)
+      return {
+        output: `EACCES: the tool '${call.path}' is not offered to this session any more`,
+        isError: true,
+      };
+    // The approved call counts against the limits on tool calls as a direct call does (#179):
+    // the gate asked before it was charged.
+    try {
+      await this.#charge(config, "tool_calls", 1, turn, { tool: call.path });
+    } catch (e) {
+      return { output: await this.#breach(config, e), isError: true };
+    }
+    try {
+      const args = JSON.parse(new TextDecoder().decode(call.content ?? new Uint8Array()));
+      const r = await tool.execute(args ?? {});
+      if (asked) return { $approval: asked };
+      return {
+        output: r.output,
+        isError: !!r.isError,
+        ...(r.secrets?.length ? { secrets: r.secrets } : {}),
+      };
+    } catch (e) {
+      if (asked) return { $approval: asked };
+      const request = approvalOf(e);
+      if (request) return { $approval: request };
+      return { output: String((e as Error)?.message ?? e), isError: true };
+    }
+  }
+
+  /**
    * What a refusal by a limit tells the agent. A limit that asks (session, member or user level)
    * waits on the user's approval when someone is there to give it (the turn then ends waiting),
    * and denies when the session is unattended (statewalker/statewalker-root#127).
@@ -960,10 +1081,11 @@ export class AgentSession extends DurableObject<Env> {
     const approval = await approvalId(config.id, "limit", call.path);
     if (level === "session") this.#limits.ledger.raise(key, increment);
     else if (level === "member")
-      await this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace)).raiseLimit(
-        config.capability,
-        { approval, key, increment },
-      );
+      await workspaceOf(this.env, config.workspace).raiseLimit(config.capability, {
+        approval,
+        key,
+        increment,
+      });
     else if (level === "user")
       await userOf(this.env, config.user).raiseLimit(config.id, { approval, key, increment });
     else throw new Error(`EACCES: a ${String(level)} limit is never raised by an approval`);
@@ -995,7 +1117,7 @@ export class AgentSession extends DurableObject<Env> {
       warn(response.warnings);
       return response;
     }
-    const workspace = this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(this.env, config.workspace);
     const estimate = await workspace.modelEstimate(config.capability, call);
     const meta = this.#limits.meta(config, turn);
     let reserved: string | undefined;
@@ -1135,7 +1257,7 @@ export class AgentSession extends DurableObject<Env> {
       ...(run.env ? { env: run.env } : {}),
     };
     const env = this.env;
-    const workspace = env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(env, config.workspace);
     // The run's own file changes are decided by the mode as it goes: one the mode asks about is
     // refused (a running program cannot wait for an approval).
     const files = filesOverRpc(
@@ -1238,7 +1360,7 @@ export class AgentSession extends DurableObject<Env> {
     readonly asked?: ApprovalRequest;
   } {
     let asked: ApprovalRequest | undefined;
-    const workspace = this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(this.env, config.workspace);
     const scopes = this.#limits.scopes(config);
     return {
       get asked() {
@@ -1460,7 +1582,7 @@ export class AgentSession extends DurableObject<Env> {
     } catch (e) {
       throw refusal(e);
     }
-    const workspace = this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(this.env, config.workspace);
     const crossed = await workspace.chargeUsage(config.capability, {
       meter,
       amount,
@@ -1781,7 +1903,7 @@ export class AgentSession extends DurableObject<Env> {
     turn?: string,
     emit?: (item: ItemInput) => void,
   ): RemotePort {
-    const workspace = this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(this.env, config.workspace);
     return {
       call: async (call: UhpCall) => {
         const scopes = this.#limits.scopes(config);
@@ -1848,7 +1970,7 @@ export class AgentSession extends DurableObject<Env> {
   }) {
     const config = this.#core.config();
     if (!config) throw new Error("ENOENT: no such agent session");
-    const workspace = this.env.WORKSPACE.get(this.env.WORKSPACE.idFromName(config.workspace));
+    const workspace = workspaceOf(this.env, config.workspace);
     const capability = await workspace.forTool(config.capability, {
       plugin: String(call.plugin),
       tool: String(call.tool),

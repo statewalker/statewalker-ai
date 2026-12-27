@@ -1,5 +1,36 @@
 # @statewalker/ai-environment
 
+## 0.5.1
+
+### Patch Changes
+
+- c09738a: The scripted model answers `SAY <text>` with the text, word for word, so a test can script a model's
+  answer (statewalker/statewalker-root#944).
+
+## 0.5.0
+
+### Minor Changes
+
+- 357dcee: An embedding host gives the agent its own tools (each call gets the caller and the turn's signal), decides every tool call before the harness's own checks (allow, deny with a reason, or ask: the turn waits on the user's approval and the approved call runs once), and runs hooks before a turn's first tool call. `admitTool` gets the call's arguments; tool documents may have the `host` source and route; approvals may stand for a `host` call.
+- 3cf3e12: The scripted model is published as `@statewalker/ai-environment/scripted-model`: `scriptedModel()` answers OpenAI chat-completions requests in process (CALL, FAIL, HOLD, BIG, the summarizer and the risk classifier), with only the web platform's Request and Response, so tests run offline on Node, Bun, workerd and in a page. It is a `LocalEngine`: give it to the gateway as `local`, or install it with `installLocalEngine`, and the `local` provider's models answer from it.
+
+## 0.4.0
+
+### Minor Changes
+
+- edcde1e: The deployment's store and the workspaces that borrow from it (statewalker/statewalker-root#818): `openDeploymentStore` and `openWorkspaceRepository` (a workspace's repository borrows the store's objects through `objects/info/alternates`, as native git reads it); `publishLayer` and `publishImage`, refused without the deployment admin's capability before anything is read or written; `mountImage`, which mounts an image by commit id (a ref name resolved once) and refuses a tampered manifest; and `gcDeployment`, which keeps every object a workspace borrows as `refs/borrowed/<id>` before running git's gc.
+
+### Patch Changes
+
+- Updated dependencies [edcde1e]
+  - @statewalker/ai-access@0.3.0
+
+## 0.3.0
+
+### Minor Changes
+
+- 1ac72fd: Layers prepared on demand (statewalker/statewalker-root#428): `prepareLayer` names a preparation step's layer by the SHA-256 of its inputs record (command, input blob ids, base image commit, engine), reuses `refs/layers/sha256-<hex>` from the workspace's git repository, and otherwise runs the step on the deployment's engine over a copy-on-write view of its declared inputs, writing what it changed as a layer commit (`@statewalker/vcs-images`). `layerEgressFetch` is the step's only network: the egress gateway under the deployment's allowlist. A prepared layer mounts read-only (`EROFS`).
+
 ## 0.2.0
 
 ### Minor Changes

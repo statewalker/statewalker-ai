@@ -3,6 +3,13 @@
 
 export { type WorkspaceBackend, workspaceBackend } from "./backends.js";
 export {
+  type ClaudeAnswer,
+  type ClaudeBlock,
+  type ClaudeRequest,
+  type FakeClaude,
+  fakeClaude,
+} from "./claude-server.js";
+export {
   type DatabaseView,
   type DbClient,
   type DbRpcCalls,

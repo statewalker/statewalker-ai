@@ -1,5 +1,30 @@
 # @statewalker/ai-definitions
 
+## 0.5.0
+
+### Minor Changes
+
+- 357dcee: An embedding host gives the agent its own tools (each call gets the caller and the turn's signal), decides every tool call before the harness's own checks (allow, deny with a reason, or ask: the turn waits on the user's approval and the approved call runs once), and runs hooks before a turn's first tool call. `admitTool` gets the call's arguments; tool documents may have the `host` source and route; approvals may stand for a `host` call.
+
+## 0.4.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-access crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies [edcde1e]
+  - @statewalker/ai-access@0.3.0
+
+## 0.3.1
+
+### Patch Changes
+
+- 1ac72fd: Depends on `@statewalker/webrun-files-composite` ^0.13.0, whose `overlay` and `cow` use OCI whiteouts (statewalker/statewalker-root#815).
+
 ## 0.3.0
 
 ### Minor Changes

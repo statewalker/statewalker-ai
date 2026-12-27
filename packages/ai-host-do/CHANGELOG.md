@@ -1,5 +1,108 @@
 # @statewalker/ai-host-do
 
+## 0.7.1
+
+### Patch Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-environment ^0.5.0 -> ^0.5.1
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @statewalker/ai-flue@0.5.1
+  - @statewalker/ai-sessions@0.5.1
+  - @statewalker/ai-uhp-client@0.5.1
+
+## 0.7.0
+
+### Minor Changes
+
+- 480e941: An embedding host can add instructions to every turn (`EmbeddingHost.instructions`), after the agent's own (statewalker/statewalker-root#941).
+
+## 0.6.0
+
+### Minor Changes
+
+- 316de11: The harness can run inside another application's Worker (statewalker/statewalker-root#936). `installEmbeddingHost` gives it the application's callers (its own tokens), a workspace's files (already narrowed by the application's rules), a project's members, and the model configuration and keys at deployment level (in a browser page too, where a deployment holds no keys of its own). `BINDING_PREFIX` prefixes the six Durable Object bindings' names, and `ROUTE_PREFIX` serves every route under a path. Without a host and with neither var set, a deployment behaves as before.
+- 357dcee: An embedding host gives the agent its own tools (each call gets the caller and the turn's signal), decides every tool call before the harness's own checks (allow, deny with a reason, or ask: the turn waits on the user's approval and the approved call runs once), and runs hooks before a turn's first tool call. `admitTool` gets the call's arguments; tool documents may have the `host` source and route; approvals may stand for a `host` call.
+
+### Patch Changes
+
+- 3cf3e12: CellB on Bun is treated as CellB on Node: `node` scripts run in isolates only once their bundle's hash is in `APPROVED_BUNDLES` (before, Bun ran any bundle, since only Node's user agent was recognized), and egress takes the node:https transport.
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [357dcee]
+- Updated dependencies [3cf3e12]
+  - @statewalker/ai-openai-compat@0.5.0
+  - @statewalker/ai-uhp-client@0.5.0
+  - @statewalker/ai-uhp@0.5.0
+  - @statewalker/ai-flue@0.5.0
+  - @statewalker/ai-definitions@0.5.0
+  - @statewalker/ai-environment@0.5.0
+  - @statewalker/ai-sessions@0.5.0
+
+## 0.5.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-access crosses a breaking line
+  - @statewalker/ai-environment crosses a breaking line
+  - @statewalker/ai-flue crosses a breaking line
+  - @statewalker/ai-definitions crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [edcde1e]
+- Updated dependencies [edcde1e]
+  - @statewalker/ai-definitions@0.4.0
+  - @statewalker/ai-flue@0.4.0
+  - @statewalker/ai-memory@0.3.0
+  - @statewalker/ai-openai-compat@0.4.0
+  - @statewalker/ai-sessions@0.4.0
+  - @statewalker/ai-uhp-client@0.4.0
+  - @statewalker/ai-uhp@0.4.0
+  - @statewalker/ai-access@0.3.0
+  - @statewalker/ai-environment@0.4.0
+
+## 0.4.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-environment crosses a breaking line
+  - @statewalker/ai-flue crosses a breaking line
+
+### Patch Changes
+
+- 1ac72fd: Depends on `@statewalker/webrun-files-composite` ^0.13.0, whose `overlay` and `cow` use OCI whiteouts (statewalker/statewalker-root#815).
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [1ac72fd]
+- Updated dependencies [1ac72fd]
+  - @statewalker/ai-flue@0.3.0
+  - @statewalker/ai-openai-compat@0.3.0
+  - @statewalker/ai-sessions@0.3.0
+  - @statewalker/ai-uhp-client@0.3.0
+  - @statewalker/ai-uhp@0.3.0
+  - @statewalker/ai-memory@0.2.1
+  - @statewalker/ai-definitions@0.3.1
+  - @statewalker/ai-environment@0.3.0
+
 ## 0.3.0
 
 ### Minor Changes

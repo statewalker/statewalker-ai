@@ -19,7 +19,7 @@ import {
   toolCall,
 } from "@statewalker/ai-memory";
 import type { AgentSessionConfig } from "@statewalker/ai-sessions";
-import { type Env, userOf } from "./env.js";
+import { type Env, userOf, workspaceOf } from "./env.js";
 
 export { MEMORY_TOOL };
 
@@ -31,7 +31,7 @@ export interface MemoryHost {
 }
 
 export function memoryHost(env: Env, config: AgentSessionConfig): MemoryHost {
-  const workspace = () => env.WORKSPACE.get(env.WORKSPACE.idFromName(config.workspace));
+  const workspace = () => workspaceOf(env, config.workspace);
   const user = () => userOf(env, config.user);
   const call = (kind: string, c: MemoryCall): Promise<unknown> =>
     kind === "project" || kind === "agent"
