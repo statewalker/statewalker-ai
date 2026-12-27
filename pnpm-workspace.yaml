@@ -12,11 +12,16 @@ catalog:
   # Exact: the harness hosts Flue through its internal runtime APIs (statewalker/statewalker-root#128).
   "@flue/runtime": 2.3.0
   # The in-process CellB host the conformance suite runs deployments on; esbuild is its peer.
-  "@statewalker/cellb": 0.8.8
+  "@statewalker/cellb": 0.21.1
   # The task queue: tasks, subscriptions, leases, inboxes, the Processor contract (statewalker/statewalker-root#406).
   "@statewalker/shared-tasks": ^0.1.0
   "@statewalker/webrun-biscuit": ^0.2.3
   "@statewalker/webrun-files": ^0.12.0
+  # The light container: python in a Worker Loader isolate, files per operation through a capability
+  # (statewalker/statewalker-root#418); ai-environment's tests mount layers into it (statewalker/statewalker-root#428).
+  "@statewalker/webrun-light-container": ^0.2.0
+  # CPython for WASI, the light container's engine the conformance runner installs on CellB Node.
+  "@antonz/python-wasi": 3.12.0
   "@statewalker/webrun-files-composite": ^0.13.0
   "@statewalker/webrun-files-mem": ^0.12.0
   "@statewalker/webrun-files-node": ^0.12.0
@@ -29,8 +34,6 @@ catalog:
   "@statewalker/vcs-images": ^0.1.0
   "@statewalker/vcs-core": ^0.19.0
   "@statewalker/vcs-store-files": ^0.20.0
-  # The light container a layer is mounted into, in ai-environment's tests (statewalker/statewalker-root#428).
-  "@statewalker/webrun-light-container": ^0.1.0
   quickjs-emscripten-core: ^0.32.0
   "@jitl/quickjs-wasmfile-release-asyncify": ^0.32.0
   "@statewalker/webrun-msgpack": ^0.15.0

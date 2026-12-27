@@ -115,3 +115,32 @@ export function installCodeEngines(engines: CodeEngines | undefined): void {
 export function codeEngines(): CodeEngines {
   return (globalThis as Holder)[KEY] ?? {};
 }
+
+/**
+ * The engines of this runtime's light container (statewalker/statewalker-root#418): the modules
+ * a Worker Loader isolate runs a script on, as the runtime's host provides them (CellB: CPython for
+ * WASI, compiled or as bytes). Where the runtime brings its own Python (workerd's Python Workers),
+ * the host installs nothing and the hosting layer uses the runtime's.
+ */
+export interface LightContainerEngines {
+  /** CPython for WASI (a WASI preview 1 module): a compiled `WebAssembly.Module`, or its bytes. */
+  python?: Uint8Array | ArrayBuffer | object;
+}
+
+const LIGHT_KEY = Symbol.for("@statewalker/ai-environment/light-container-engines");
+type LightHolder = { [LIGHT_KEY]?: LightContainerEngines };
+
+/**
+ * Declares this runtime's light-container engines (the host calls it before it starts the
+ * deployment); `undefined` withdraws them. Held on the realm's global object, as the code engines.
+ */
+export function installLightContainerEngines(engines: LightContainerEngines | undefined): void {
+  const g = globalThis as LightHolder;
+  if (engines) g[LIGHT_KEY] = engines;
+  else delete g[LIGHT_KEY];
+}
+
+/** This runtime's light-container engines, as its host installed them (none: `{}`). */
+export function lightContainerEngines(): LightContainerEngines {
+  return (globalThis as LightHolder)[LIGHT_KEY] ?? {};
+}

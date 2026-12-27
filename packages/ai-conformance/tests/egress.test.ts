@@ -141,6 +141,9 @@ const vars = (extra: Record<string, string> = {}) => ({
   EGRESS_MAX_RESPONSE_BYTES: "2000",
   EGRESS_MAX_BODY_BYTES: "200",
   EGRESS_MAX_QUERY_BYTES: "300",
+  // `python` stays on Pyodide, whose fetches these scenarios send through the gateway; the light
+  // container, its default where offered, reaches no network (tests/light-container.test.ts).
+  EXECUTORS: JSON.stringify({ python: "pyodide" }),
   ...extra,
 });
 

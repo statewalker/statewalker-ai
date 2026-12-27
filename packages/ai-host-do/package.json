@@ -65,7 +65,8 @@
     "@statewalker/shared-tasks": "catalog:",
     "@statewalker/ai-openai-compat": "workspace:^",
     "@statewalker/ai-uhp-client": "workspace:^",
-    "@statewalker/ai-uhp": "workspace:^"
+    "@statewalker/ai-uhp": "workspace:^",
+    "@statewalker/webrun-light-container": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

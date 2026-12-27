@@ -87,6 +87,7 @@ import {
 import { embeddingHost } from "./embedding-host.js";
 import { agentOf, blockSizeOf, type Env, userOf, workspaceOf } from "./env.js";
 import { gateCall, HOST_METHOD, hostSessionOf, hostToolsOf, runHooksOnce } from "./host-tools.js";
+import { lightContainerOffered, runInLightContainer } from "./light-container-runner.js";
 import { refusal, SessionLimits, type WarningView, warningView } from "./limits-host.js";
 import { MEMORY_TOOL, memoryHost, memoryTool, runStoredMemoryCall } from "./memory-tool.js";
 import { bundleNodeScript, runNodeScript } from "./node-runner.js";
@@ -1158,6 +1159,7 @@ export class AgentSession extends DurableObject<Env> {
     if (!this.#plan) {
       this.#plan = parseExecutors(this.env.EXECUTORS, {
         isolate: !!this.env.LOADER,
+        lightContainer: lightContainerOffered(this.env.LOADER),
         engines: codeEngines(),
       });
       if (this.#plan.problems.length) console.warn(`EXECUTORS: ${this.#plan.problems.join("; ")}`);
@@ -1465,6 +1467,22 @@ export class AgentSession extends DurableObject<Env> {
       });
       return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode };
     }
+    if (executor.kind === "light-container")
+      return runInLightContainer(this.env.LOADER, {
+        command: run.command,
+        args: run.args,
+        cwd: run.cwd,
+        ...(run.stdin ? { stdin: run.stdin } : {}),
+        ...(run.env ? { env: run.env } : {}),
+        files: o.files,
+        timeoutMs: o.timeout,
+        charge: o.charge,
+        record: o.record,
+      }).then((r) => ({
+        stdout: capOutput(r.stdout, o.maxOutput),
+        stderr: capOutput(r.stderr, o.maxOutput),
+        exitCode: r.exitCode,
+      }));
     if (executor.kind !== "engine") throw noExecutor(this.#executors(), kind);
     const name = executor.engine;
     const instance = await this.#engine(config, name, executor, o.files);
