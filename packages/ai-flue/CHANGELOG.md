@@ -1,5 +1,21 @@
 # @statewalker/ai-flue
 
+## 0.6.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-environment crosses a breaking line
+
+### Patch Changes
+
+- 53aea3e: Claude gets its thinking back with the results of the tools it called, for the whole turn: the harness left it out of every step after the first. It is left out for another model (a fallback) and once the prompt or the tools changed, as Claude refuses thinking made in another conversation.
+- Updated dependencies
+- Updated dependencies [2340651]
+  - @statewalker/ai-sessions@0.6.0
+  - @statewalker/ai-environment@0.6.0
+
 ## 0.5.1
 
 ### Patch Changes

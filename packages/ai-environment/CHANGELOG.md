@@ -1,5 +1,16 @@
 # @statewalker/ai-environment
 
+## 0.6.0
+
+### Minor Changes
+
+- 2340651: `python` runs in a light container by default where the runtime offers one
+  (statewalker/statewalker-root#418): a Worker Loader isolate per run, its files the session's gated
+  view called back per operation (`@statewalker/webrun-light-container`), charged as
+  `executor_cpu_ms:light-container`. A runtime's host installs its engine with
+  `installLightContainerEngines({ python })` (CellB: CPython for WASI); `EXECUTORS.python` takes
+  `light-container`, and `pyodide` or `wasmer` keep the engines.
+
 ## 0.5.1
 
 ### Patch Changes

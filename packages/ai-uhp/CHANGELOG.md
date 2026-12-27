@@ -1,5 +1,20 @@
 # @statewalker/ai-uhp
 
+## 0.6.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-sessions crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @statewalker/ai-openai-compat@0.6.0
+  - @statewalker/ai-sessions@0.6.0
+
 ## 0.5.1
 
 ### Patch Changes
