@@ -11,7 +11,9 @@ import {
   type Deployment,
   exportUsage,
   type FakeModel,
+  type FakeRest,
   fakeModel,
+  fakeRest,
   login,
   restClient,
   rpcClient,
@@ -48,6 +50,8 @@ const transports: [string, Connect][] = [
 
 let model: FakeModel;
 let deployment: Deployment;
+/** A listening server the scripts try to reach: nothing arrives there. */
+let server: FakeRest;
 
 const SCRIPTS = {
   "rw.py": [
@@ -66,10 +70,24 @@ const SCRIPTS = {
     "    print('FileNotFoundError')",
     "    sys.exit(4)",
   ].join("\n"),
+  "net.py": [
+    "import socket, sys, urllib.request",
+    "try:",
+    "    socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=3)",
+    "    print('connected')",
+    "except Exception as e:",
+    "    print('no socket:', type(e).__name__)",
+    "try:",
+    "    urllib.request.urlopen(sys.argv[2], timeout=3)",
+    "    print('fetched')",
+    "except Exception as e:",
+    "    print('no fetch:', type(e).__name__)",
+  ].join("\n"),
 };
 
 beforeAll(async () => {
   model = await fakeModel();
+  server = await fakeRest();
   deployment = await startDeployment(HOST, {
     MODELS: model.deploymentModels(),
     DEV_LOGIN: "true",
@@ -89,8 +107,12 @@ beforeAll(async () => {
       deny: ["files.read:/secret.txt"],
     });
     for (const [name, text] of Object.entries(SCRIPTS)) files[`/lc-${t}/${name}`] = text;
-    files[`/lc-other-${t}/.system/access`] = JSON.stringify({ [`ann-${t}`]: "owner" });
+    // A project ann is not in: absent to her sessions.
+    files[`/lc-other-${t}/.system/access`] = JSON.stringify({ [`rex-${t}`]: "owner" });
     files[`/lc-other-${t}/secret.txt`] = "not yours";
+    // A project of ann's that this session is not in: refused to the session.
+    files[`/lc-mine-${t}/.system/access`] = JSON.stringify({ [`ann-${t}`]: "owner" });
+    files[`/lc-mine-${t}/secret.txt`] = "not this session's";
   }
   await seed(deployment, ADMIN_KEY, files);
 }, 120_000);
@@ -98,6 +120,7 @@ afterAll(async () => {
   for (const s of sockets) s.close();
   await deployment?.close();
   await model?.close();
+  await server?.close();
 });
 
 const call = (tool: string, args: unknown) => `CALL ${tool} ${JSON.stringify(args)}`;
@@ -143,7 +166,7 @@ describe.each(transports)("the light container over %s", (name, connect) => {
   );
 
   it.runIf(CAN.lightContainer)(
-    "sees nothing of a project the session is not in: its files are absent, not refused",
+    "sees nothing of a project the user is not in: its files are absent, not refused",
     async () => {
       const ann = await as("ann");
       const s = await ann.startSession({ project });
@@ -153,6 +176,38 @@ describe.each(transports)("the light container over %s", (name, connect) => {
       expect(outputOf(turn)).toContain("FileNotFoundError");
       expect(outputOf(turn)).not.toContain("not yours");
       expect(outputOf(turn)).toContain("exited with code 4");
+    },
+    60_000,
+  );
+
+  it.runIf(CAN.lightContainer)(
+    "reads nothing of the user's other projects: the session's capability holds its own project only",
+    async () => {
+      const ann = await as("ann");
+      const s = await ann.startSession({ project });
+      const turn = await ann.sendMessage(s.id, {
+        content: bash(`python peek.py /lc-mine-${t}/secret.txt`),
+      });
+      expect(outputOf(turn)).not.toContain("not this session's");
+      // Per operation (JSPI: workerd, Bun, Node 24+) the gate refuses it, PermissionError; where
+      // the files are copied in (no JSPI), the copy holds only what the session may list.
+      expect(outputOf(turn)).toMatch(/PermissionError[\s\S]*code 3|FileNotFoundError[\s\S]*code 4/);
+    },
+    60_000,
+  );
+
+  it.runIf(CAN.lightContainer)(
+    "reaches no network: python's sockets and fetches stay closed, and nothing arrives",
+    async () => {
+      const ann = await as("ann");
+      const s = await ann.startSession({ project });
+      const turn = await ann.sendMessage(s.id, {
+        content: bash(`python net.py ${server.port} ${server.url}/lc-net-${t}`),
+      });
+      expect(outputOf(turn)).toContain("no socket:");
+      expect(outputOf(turn)).toContain("no fetch:");
+      expect(outputOf(turn)).not.toMatch(/connected|fetched/);
+      expect(server.requests).toEqual([]);
     },
     60_000,
   );
