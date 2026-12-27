@@ -62,22 +62,27 @@ export async function runInLightContainer(
     // Cloudflare ends a busy script at cpuMs; elsewhere timeoutMs (and the meter) stop it.
     limits: { timeoutMs: run.timeoutMs, cpuMs: run.timeoutMs },
   });
-  // Refused before it starts once a limit is spent.
-  await run.charge(1);
-  const out = await runMetered(
-    async (signal) => {
-      signal.addEventListener("abort", () => void container.destroy().catch(() => {}), {
-        once: true,
-      });
-      await container.start();
-      return container.exec([run.command, ...scriptAbsolute(run.args, run.cwd)], {
-        cwd: run.cwd,
-        ...(run.stdin ? { stdin: new TextEncoder().encode(run.stdin) } : {}),
-      });
-    },
-    { timeoutMs: run.timeoutMs, charge: run.charge, record: run.record },
-  );
-  await container.destroy().catch(() => {});
+  // Destroyed however the run ends: a run that rejects (a file the engine could not load) too.
+  let out: Awaited<ReturnType<typeof runMetered<Awaited<ReturnType<typeof container.exec>>>>>;
+  try {
+    // Refused before it starts once a limit is spent.
+    await run.charge(1);
+    out = await runMetered(
+      async (signal) => {
+        signal.addEventListener("abort", () => void container.destroy().catch(() => {}), {
+          once: true,
+        });
+        await container.start();
+        return container.exec([run.command, ...scriptAbsolute(run.args, run.cwd)], {
+          cwd: run.cwd,
+          ...(run.stdin ? { stdin: new TextEncoder().encode(run.stdin) } : {}),
+        });
+      },
+      { timeoutMs: run.timeoutMs, charge: run.charge, record: run.record },
+    );
+  } finally {
+    await container.destroy().catch(() => {});
+  }
   if ("killed" in out) throw new Error(out.killed);
   const r = out.value;
   if (r.timedOut) throw new Error(`ETIMEDOUT: the run took longer than ${run.timeoutMs} ms`);
@@ -93,11 +98,20 @@ export async function runInLightContainer(
  * (statewalker/webrun-capabilities#17). Options (`-c`, `-m`, ...) and what follows them are kept.
  */
 export function scriptAbsolute(args: string[], cwd: string): string[] {
-  const at = args.findIndex((a) => !a.startsWith("-") || a === "-");
+  let at = 0;
+  for (; at < args.length; at++) {
+    const arg = args[at] as string;
+    // `-c code` and `-m module` take no script; `-` is stdin.
+    if (arg === "-c" || arg === "-m" || arg === "-") return args;
+    // Python's own options taking a value (`-W ignore`, `-X utf8`): the script is after it.
+    if (arg === "-W" || arg === "-X" || arg === "-Q") {
+      at++;
+      continue;
+    }
+    if (!arg.startsWith("-")) break;
+  }
   const script = args[at];
-  if (at < 0 || script === undefined || script === "-" || script.startsWith("/")) return args;
-  // Python's own options taking a value: the script is after them.
-  if (/^-[cmWXQ]$/.test(args[at - 1] ?? "")) return args;
+  if (script === undefined || script.startsWith("/")) return args;
   const dir = cwd.endsWith("/") ? cwd : `${cwd}/`;
   return [...args.slice(0, at), `${dir}${script}`, ...args.slice(at + 1)];
 }
