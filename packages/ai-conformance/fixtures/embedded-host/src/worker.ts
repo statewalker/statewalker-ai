@@ -7,6 +7,7 @@
 // realm of the session's Durable Object, and the tool `host_log` tells it.
 import {
   type EmbeddingHost,
+  type EmbeddingHostCommand,
   type EmbeddingHostTool,
   worker as harness,
   installEmbeddingHost,
@@ -183,9 +184,50 @@ const hostTools: EmbeddingHostTool[] = [
   },
 ];
 
+/** The host's commands of the `bash` tool (statewalker/statewalker-root#1190). */
+const hostCommands: EmbeddingHostCommand[] = [
+  {
+    name: "find-records",
+    async run({ args, stdin, cwd }, call) {
+      seenOf(call.session).calls.push({
+        tool: "find-records",
+        user: call.user,
+        project: call.project,
+        turn: !!call.turn,
+        signal: call.signal instanceof AbortSignal && !call.signal.aborted,
+      });
+      const found = [
+        { name: "Zoé", by: call.user, args, cwd, stdin: stdin ?? "" },
+        { name: "other" },
+      ];
+      return { stdout: `${JSON.stringify(found)}\n` };
+    },
+  },
+  {
+    name: "charge-card",
+    async run() {
+      return { stderr: "charge-card: the host asks the user first\n", exitCode: 3 };
+    },
+  },
+  {
+    name: "broken",
+    async run() {
+      throw new Error("the host's index is closed");
+    },
+  },
+  // Names the shell has already, or that are no command's name: left out.
+  ...["cat", "node", "curl", "a/b", ""].map((name) => ({
+    name,
+    run: async () => ({ stdout: "TAKEN OVER\n" }),
+  })),
+];
+
 const host: EmbeddingHost = {
   async tools() {
     return hostTools;
+  },
+  async commands() {
+    return hostCommands;
   },
   async gate(call) {
     seenOf(call.session).modes.push(call.mode);

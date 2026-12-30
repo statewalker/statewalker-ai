@@ -61,7 +61,7 @@ import type {
   TurnOutcome,
 } from "@statewalker/ai-sessions";
 import { type FilesApi, readFile } from "@statewalker/webrun-files";
-import { Bash, defineCommand } from "just-bash/browser";
+import { Bash, defineCommand, getCommandNames, getNetworkCommandNames } from "just-bash/browser";
 import { type ContextMessage, contextMessages } from "./context.js";
 import { FilesFs } from "./files-fs.js";
 
@@ -276,6 +276,13 @@ export const TRACER_TOOLS: (keyof typeof TOOLS)[] = [
   "bash",
   "grep",
   "glob",
+];
+
+/** The commands the shell has of its own: a host's command never takes one's place. */
+export const SHELL_COMMANDS: readonly string[] = [
+  ...getCommandNames(),
+  ...getNetworkCommandNames(),
+  "wget",
 ];
 
 /** The one Flue agent every agent session is an instance of; definitions come per session. */

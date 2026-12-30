@@ -5,10 +5,11 @@
 // waiting on an approval of the exact call (method `host`), which runs it once when approved.
 import { type ApprovalRequest, approvalId, settleAsk } from "@statewalker/ai-access";
 import type { StoredCall } from "@statewalker/ai-environment";
-import type { HostTool } from "@statewalker/ai-flue";
+import { type CodePort, type HostTool, SHELL_COMMANDS } from "@statewalker/ai-flue";
 import type { AgentSessionConfig } from "@statewalker/ai-sessions";
 import type {
   EmbeddingHost,
+  EmbeddingHostCommand,
   EmbeddingHostTool,
   HostSession,
   HostToolCall,
@@ -72,6 +73,64 @@ function flueTool(
           : (signals[0] ?? new AbortController().signal);
       const r = await tool.execute(args, { ...who, ...(turn ? { turn } : {}), signal });
       return { output: String(r?.output ?? ""), isError: !!r?.isError };
+    },
+  };
+}
+
+const COMMAND_NAME = /^[a-z0-9][a-z0-9._+-]{0,63}$/i;
+
+/**
+ * The host's commands of the `bash` tool (statewalker/statewalker-root#1190), by name: a name the
+ * shell has already, the deployment's executors' (`taken`) included, is left out.
+ */
+export async function hostCommandsOf(
+  host: EmbeddingHost | undefined,
+  who: HostSession,
+  env: unknown,
+  taken: readonly string[],
+): Promise<Map<string, EmbeddingHostCommand>> {
+  const commands = new Map<string, EmbeddingHostCommand>();
+  for (const c of (await host?.commands?.(who, env)) ?? []) {
+    const name = String(c?.name ?? "");
+    if (!COMMAND_NAME.test(name) || commands.has(name)) continue;
+    if (SHELL_COMMANDS.includes(name) || taken.includes(name)) continue;
+    commands.set(name, c);
+  }
+  return commands;
+}
+
+/**
+ * The shell's port with the host's commands beside the executors'. Each run is `admit`ted first
+ * (the limits on tool calls; a throw is the command's error), and gets the caller and the turn's
+ * signal.
+ */
+export function withHostCommands(
+  port: CodePort,
+  commands: ReadonlyMap<string, EmbeddingHostCommand>,
+  who: HostSession,
+  turn: string,
+  signal: AbortSignal | undefined,
+  admit: (name: string) => Promise<void>,
+): CodePort {
+  if (!commands.size) return port;
+  return {
+    ...port,
+    commands: [...port.commands, ...commands.keys()],
+    async run(run) {
+      const command = commands.get(run.command);
+      if (!command) return port.run(run);
+      await admit(run.command);
+      const { command: _, ...given } = run;
+      const r = await command.run(given, {
+        ...who,
+        turn,
+        signal: signal ?? new AbortController().signal,
+      });
+      return {
+        stdout: String(r?.stdout ?? ""),
+        stderr: String(r?.stderr ?? ""),
+        exitCode: Number(r?.exitCode ?? 0),
+      };
     },
   };
 }

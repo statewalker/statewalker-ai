@@ -283,4 +283,83 @@ describe("an embedding host's tools, rules and hooks", () => {
       output: expect.stringContaining("tool_calls"),
     });
   });
+
+  it("runs the host's commands in the shell, piped like any other", async () => {
+    const ann = restClient(harness, "host:ann");
+    await ann.setMode({ mode: "acceptEdits" });
+    const session = await ann.startSession({ project: "proj" });
+    const bash = async (command: string) =>
+      toolResult(await ann.sendMessage(session.id, { content: call("bash", { command }) }));
+    const piped = await bash(
+      `echo -n "é in" | find-records --limit 2 "two words" | jq -c '.[0]' | tee /proj/found.json`,
+    );
+    expect(JSON.parse(String(piped?.output))).toEqual({
+      name: "Zoé",
+      by: "ann",
+      args: ["--limit", "2", "two words"],
+      cwd: "/proj",
+      stdin: "é in",
+    });
+    expect((await bash("cat /proj/found.json"))?.output).toBe(piped?.output);
+    expect((await seenIn(ann, session.id)).calls).toEqual([
+      { tool: "find-records", user: "ann", project: "proj", turn: true, signal: true },
+    ]);
+    // Its own refusal and a failure are the command's: the rest of the line goes on.
+    expect((await bash("charge-card; echo $?"))?.output).toMatch(
+      /the host asks the user first[\s\S]*3|3[\s\S]*the host asks the user first/,
+    );
+    expect((await bash("broken || echo went on"))?.output).toMatch(/went on/);
+    expect((await bash("broken"))?.output).toContain("the host's index is closed");
+    // A command never takes the place of the shell's own.
+    expect((await bash("cat /proj/readme.md"))?.output).not.toContain("TAKEN OVER");
+    expect((await bash("curl http://127.0.0.1:9/ ; node -e 1"))?.output).not.toContain(
+      "TAKEN OVER",
+    );
+  });
+
+  it("bundles a node script without looking above its project", async () => {
+    const ann = restClient(harness, "host:ann");
+    await ann.setMode({ mode: "bypassPermissions" });
+    const session = await ann.startSession({ project: "proj" });
+    const turn = await ann.sendMessage(session.id, {
+      content: call("bash", {
+        command: "echo 'console.log(6 * 7)' > /proj/s.mjs; node /proj/s.mjs",
+      }),
+    });
+    const output = String(toolResult(turn)?.output);
+    // in an isolate it runs; CellB Node runs approved bundles only, and refuses it by its hash
+    expect(output).toMatch(/^42$|bundles to sha256/m);
+    expect(output).not.toContain("does not bundle");
+  });
+
+  it("counts each of the host's commands against the limits on tool calls", async () => {
+    const ann = restClient(harness, "host:ann");
+    const session = await ann.startSession({
+      project: "proj",
+      limits: [{ meter: "tool_calls", value: 3, period: "total" }],
+    });
+    // the bash call is one, and two commands fit
+    const turn = await ann.sendMessage(session.id, {
+      content: call("bash", { command: "for i in 1 2 3 4; do find-records | jq length; done" }),
+    });
+    const output = String(toolResult(turn)?.output);
+    expect(output).toContain("tool_calls");
+    expect((await seenIn(ann, session.id).catch(() => undefined))?.calls ?? []).not.toHaveLength(4);
+    expect(output.match(/^2$/gm)).toHaveLength(2);
+  });
+
+  it("runs no command of the host once a change of the line waits on the user", async () => {
+    const ann = restClient(harness, "host:ann");
+    await ann.setMode({ mode: "default" });
+    const session = await ann.startSession({ project: "proj" });
+    const turn = await ann.sendMessage(session.id, {
+      content: call("bash", { command: "echo x > /proj/new.txt; find-records" }),
+    });
+    expect(turn.status).toBe("waiting");
+    const id = String(turn.stop_reason?.approval_ids?.[0]);
+    await ann.waitTurn(
+      (await ann.answerApproval(id, { decision: "deny", scope: "once" })).accepted,
+    );
+    expect((await seenIn(ann, session.id)).calls).toEqual([]);
+  });
 });

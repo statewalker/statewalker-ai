@@ -73,6 +73,15 @@ export interface EmbeddingHost {
    */
   tools?(session: HostSession, env: unknown): Promise<EmbeddingHostTool[]>;
   /**
+   * The host's own commands of the session's `bash` tool (statewalker/statewalker-root#1190):
+   * their output pipes into the shell's other commands without a request of the model between.
+   * Asked at every turn. A name the shell has already (`cat`, `node`, `curl`) is left out. The
+   * model is not told of them: the host's `instructions` do. The host decides each run itself
+   * (`gate` sees the `bash` call alone); a run cannot wait on an approval, so what the host would
+   * ask about it refuses, saying so.
+   */
+  commands?(session: HostSession, env: unknown): Promise<EmbeddingHostCommand[]>;
+  /**
    * The host's rule for one tool call, before the harness's own checks (its limits, its mode and
    * path rules for files): `allow` (or nothing) lets the harness decide; `deny` refuses the call
    * and its reason is what the model sees; `ask` ends the turn waiting on the user's approval,
@@ -131,6 +140,29 @@ export interface EmbeddingHostTool {
     args: Record<string, unknown>,
     context: HostToolContext,
   ): Promise<{ output: string; isError?: boolean }>;
+}
+
+/** One run of a host's command, as the shell gives it. */
+export interface HostCommandRun {
+  /** The arguments after the command's name, as the shell read them. */
+  args: string[];
+  /** What was piped into it, as text. */
+  stdin?: string;
+  /** The shell's working directory. */
+  cwd: string;
+  /** The shell's exported variables. */
+  env?: Record<string, string>;
+}
+
+/** A command of the `bash` tool that the host runs. */
+export interface EmbeddingHostCommand {
+  /** Letters, digits, `.`, `_`, `+` and `-`; unique in the shell. */
+  name: string;
+  /** Its output, as a program's. One that throws fails with its message (exit code 126). */
+  run(
+    run: HostCommandRun,
+    context: HostToolContext,
+  ): Promise<{ stdout?: string; stderr?: string; exitCode?: number }>;
 }
 
 /** One tool call, as the host's gate decides it. */
