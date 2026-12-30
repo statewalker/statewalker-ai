@@ -1,5 +1,11 @@
 # @statewalker/ai-flue
 
+## 0.7.0
+
+### Minor Changes
+
+- 8b6c781: An embedding host gives the `bash` tool commands of its own (`EmbeddingHost.commands`): they run in the host, pipe into the shell's other commands, and count against the limits on tool calls (statewalker/statewalker-root#1190).
+
 ## 0.6.0
 
 ### Minor Changes
