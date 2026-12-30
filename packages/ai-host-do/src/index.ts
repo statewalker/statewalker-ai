@@ -4,9 +4,11 @@ export { AgentSession } from "./agent-session-do.js";
 export { Database } from "./database-do.js";
 export {
   type EmbeddingHost,
+  type EmbeddingHostCommand,
   type EmbeddingHostTool,
   embeddingHost,
   type HostCaller,
+  type HostCommandRun,
   type HostGateAnswer,
   type HostSecret,
   type HostSession,

@@ -94,6 +94,13 @@ hooks before a turn's first tool call (statewalker/statewalker-root#937):
 - `tools(session, env)` lists the host's tools for a session, asked at every turn. Each call runs
   in the session's Durable Object and gets the caller (user, workspace, project, session, turn)
   and a signal that aborts when the turn is stopped.
+- `commands(session, env)` lists the host's own commands of the `bash` tool, asked at every turn:
+  `{name, run({args, stdin, cwd, env}, context)}`, answering `{stdout, stderr, exitCode}`. Their
+  output pipes into the shell's others (`find-records late | jq -r '.[].id'`) with no request of
+  the model between. A name the shell has already is left out. Each run counts against the limits
+  on tool calls, and none runs once the line waits on the user's approval. The host decides each
+  run itself, since `gate` sees the `bash` call alone, and tells the model of the commands in its
+  `instructions`.
 - `gate(call, env)` answers each tool call before the harness's own checks, whoever's tool it is:
   `allow` (or nothing) leaves it to the harness; `deny` refuses it, and the model reads the reason;
   `ask` ends the turn waiting on the user's approval, like the harness's own approvals, and

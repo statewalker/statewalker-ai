@@ -86,7 +86,15 @@ import {
 } from "./db-tools.js";
 import { embeddingHost } from "./embedding-host.js";
 import { agentOf, blockSizeOf, type Env, userOf, workspaceOf } from "./env.js";
-import { gateCall, HOST_METHOD, hostSessionOf, hostToolsOf, runHooksOnce } from "./host-tools.js";
+import {
+  gateCall,
+  HOST_METHOD,
+  hostCommandsOf,
+  hostSessionOf,
+  hostToolsOf,
+  runHooksOnce,
+  withHostCommands,
+} from "./host-tools.js";
 import { lightContainerOffered, runInLightContainer } from "./light-container-runner.js";
 import { refusal, SessionLimits, type WarningView, warningView } from "./limits-host.js";
 import { MEMORY_TOOL, memoryHost, memoryTool, runStoredMemoryCall } from "./memory-tool.js";
@@ -648,6 +656,21 @@ export class AgentSession extends DurableObject<Env> {
         const who = hostSessionOf(config);
         const hooks = runHooksOnce(host, who, turn, env);
         const replayable = new Set(set.hostTools.map((t) => t.name));
+        // Its commands of the `bash` tool (#1190): each a tool call for the limits, and none once
+        // the line waits on the user.
+        const exec = withHostCommands(
+          code.port,
+          await hostCommandsOf(host, who, env, code.port.commands),
+          who,
+          turn,
+          signal,
+          async (name) => {
+            if (code.held || waiting?.())
+              throw codedError("EACCES", "waiting on the user's approval: not run");
+            for (const warning of await this.#charge(config, "tool_calls", 1, turn, { tool: name }))
+              emit({ kind: "limit_warning", warning });
+          },
+        );
         // Memory, primed at the session's start and after each compaction (#157).
         const memory = await this.#priming(config, context, emit);
         // The embedding host's instructions for the session, after the agent's own (#941).
@@ -688,7 +711,7 @@ export class AgentSession extends DurableObject<Env> {
             onSteer,
             tools: set.hostTools,
             allowTools: set.offered,
-            exec: code.port,
+            exec,
             // Every tool call counts against the limits on tool calls (#179): a refused call is
             // not run, and the agent carries on with the refusal.
             telemetry: telemetryOf(env, "agent"),

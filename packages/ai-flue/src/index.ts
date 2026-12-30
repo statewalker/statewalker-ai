@@ -16,6 +16,7 @@ export {
   type HostTool,
   type ModelPort,
   purgeFlue,
+  SHELL_COMMANDS,
   type ShellFetchRequest,
   type ShellFetchResponse,
   TRACER_TOOLS,
