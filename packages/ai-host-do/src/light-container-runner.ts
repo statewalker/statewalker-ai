@@ -12,16 +12,16 @@ import {
   PYTHON_WORKERS,
   type WorkerLoader,
 } from "@statewalker/webrun-light-container";
+import { hasPythonWorkers } from "./isolation.js";
 
 /**
  * The Python a light container runs: the one the runtime's host installed, else the runtime's own
- * where it has one (workerd and Cloudflare, whose user agent is `Cloudflare-Workers`).
+ * where it has one (workerd and Cloudflare).
  */
 function pythonEngine(): WebAssembly.Module | typeof PYTHON_WORKERS | undefined {
   const installed = lightContainerEngines().python;
   if (installed !== undefined) return installed as WebAssembly.Module;
-  const ua = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? "";
-  return ua === "Cloudflare-Workers" ? PYTHON_WORKERS : undefined;
+  return hasPythonWorkers() ? PYTHON_WORKERS : undefined;
 }
 
 /** Whether this runtime offers the light container: a Worker Loader and a Python for it. */
