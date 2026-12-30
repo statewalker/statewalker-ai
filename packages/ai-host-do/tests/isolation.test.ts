@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { isolatesApprovedOnly } from "../src/isolation.js";
+import { hasPythonWorkers, inHostProcess, isolatesApprovedOnly } from "../src/isolation.js";
 
 const realm = (userAgent: string | undefined, execPath?: string, worker = false) => ({
   ...(userAgent === undefined ? {} : { navigator: { userAgent } }),
@@ -24,4 +24,17 @@ test("a runtime that isolates loaded code runs any bundle", () => {
   expect(isolatesApprovedOnly(realm("Cloudflare-Workers", undefined, true))).toBe(false);
   expect(isolatesApprovedOnly(realm("Mozilla/5.0", undefined, true))).toBe(false);
   expect(isolatesApprovedOnly(realm("Cloudflare-Workers", ""))).toBe(false);
+});
+
+test("only a Node or Bun server's realm sends pinned requests, whatever its user agent", () => {
+  expect(inHostProcess(realm("Cloudflare-Workers", "/usr/bin/node"))).toBe(true);
+  expect(inHostProcess(realm("Node.js/24"))).toBe(true);
+  expect(inHostProcess(realm("Cloudflare-Workers", "", true))).toBe(false);
+  expect(inHostProcess(realm("Cloudflare-Workers", ""))).toBe(false);
+  expect(inHostProcess(realm("Mozilla/5.0", undefined, true))).toBe(false);
+});
+
+test("a Node or Bun server that calls itself workerd offers no Python Workers", () => {
+  expect(hasPythonWorkers(realm("Cloudflare-Workers", "/usr/bin/node"))).toBe(false);
+  expect(hasPythonWorkers(realm("Cloudflare-Workers", "", true))).toBe(true);
 });

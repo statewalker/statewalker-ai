@@ -21,15 +21,7 @@ import {
   nodeTransport,
   type Resolver,
 } from "@statewalker/ai-environment";
-
-/**
- * Whether this runtime is CellB on Node or on Bun (a Node-compatible realm hosting the deployment,
- * with node:https and node:dns; statewalker/statewalker-root#938).
- */
-export function onNode(): boolean {
-  const ua = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? "";
-  return /^(Node\.js|Bun)\//.test(ua);
-}
+import { inHostProcess } from "./isolation.js";
 
 /** The runtime's resolver: `node:dns` where it answers, else DNS-over-HTTPS. */
 async function runtimeResolver(): Promise<Resolver> {
@@ -61,7 +53,7 @@ let transport: Promise<EgressTransport> | undefined;
 /** This runtime's egress transport (see the module comment), made once. */
 export function egressTransport(): Promise<EgressTransport> {
   transport ??= (async () => {
-    if (onNode()) {
+    if (inHostProcess()) {
       try {
         return await nodeTransport();
       } catch {
