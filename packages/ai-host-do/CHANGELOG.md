@@ -1,5 +1,18 @@
 # @statewalker/ai-host-do
 
+## 0.9.0
+
+### Minor Changes
+
+- 8b6c781: An embedding host gives the `bash` tool commands of its own (`EmbeddingHost.commands`): they run in the host, pipe into the shell's other commands, and count against the limits on tool calls (statewalker/statewalker-root#1190).
+
+### Patch Changes
+
+- 8c126a6: On newer versions of CellB on Node and Bun, whose Workers have workerd's `navigator`, the egress gateway connects to the address it admitted again, and `python` is not offered as Python Workers (statewalker/statewalker-ai#160).
+- 8b6c781: On CellB on Node and Bun, `node` scripts run only once their bundle is approved again: since CellB gives Workers workerd's `navigator`, the check took such a server for workerd. And a script bundles where the session may not look for a `package.json` above its project (statewalker/statewalker-root#1190).
+- Updated dependencies [8b6c781]
+  - @statewalker/ai-flue@0.7.0
+
 ## 0.8.0
 
 ### Minor Changes
