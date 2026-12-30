@@ -319,7 +319,7 @@ describe("an embedding host's tools, rules and hooks", () => {
 
   it("bundles a node script without looking above its project", async () => {
     const ann = restClient(harness, "host:ann");
-    await ann.setMode({ mode: "acceptEdits" });
+    await ann.setMode({ mode: "bypassPermissions" });
     const session = await ann.startSession({ project: "proj" });
     const turn = await ann.sendMessage(session.id, {
       content: call("bash", {
@@ -327,7 +327,7 @@ describe("an embedding host's tools, rules and hooks", () => {
       }),
     });
     const output = String(toolResult(turn)?.output);
-    // CellB Node runs approved bundles only: it is bundled, and refused by its hash
+    // in an isolate it runs; CellB Node runs approved bundles only, and refuses it by its hash
     expect(output).toMatch(/^42$|bundles to sha256/m);
     expect(output).not.toContain("does not bundle");
   });
