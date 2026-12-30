@@ -317,6 +317,21 @@ describe("an embedding host's tools, rules and hooks", () => {
     );
   });
 
+  it("bundles a node script without looking above its project", async () => {
+    const ann = restClient(harness, "host:ann");
+    await ann.setMode({ mode: "acceptEdits" });
+    const session = await ann.startSession({ project: "proj" });
+    const turn = await ann.sendMessage(session.id, {
+      content: call("bash", {
+        command: "echo 'console.log(6 * 7)' > /proj/s.mjs; node /proj/s.mjs",
+      }),
+    });
+    const output = String(toolResult(turn)?.output);
+    // CellB Node runs approved bundles only: it is bundled, and refused by its hash
+    expect(output).toMatch(/^42$|bundles to sha256/m);
+    expect(output).not.toContain("does not bundle");
+  });
+
   it("counts each of the host's commands against the limits on tool calls", async () => {
     const ann = restClient(harness, "host:ann");
     const session = await ann.startSession({

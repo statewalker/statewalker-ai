@@ -22,6 +22,8 @@
     { "tag": "v2", "new_sqlite_classes": ["User", "Profiles"] },
     { "tag": "v3", "new_sqlite_classes": ["Database"] }
   ],
+  // `node` in the shell runs in an isolate of its own
+  "worker_loaders": [{ "binding": "LOADER" }],
   "vars": {
     "BINDING_PREFIX": "AI_",
     "ROUTE_PREFIX": "/ai",

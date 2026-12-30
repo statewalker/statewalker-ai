@@ -242,6 +242,26 @@ export default class extends WorkerEntrypoint {
 `;
 
 /**
+ * `files` with no package at the workspace's root, where only its projects are: the bundler looks
+ * for a `package.json` and `node_modules` up to there, and a session may be refused that read, not
+ * told that nothing is there.
+ */
+function inProjects(files: FilesApi): FilesApi {
+  const above = (path: string) => /^\/+(package\.json|node_modules(\/.*)?)$/.test(path);
+  return new Proxy(files, {
+    get(target, key) {
+      if (key === "exists") return async (p: string) => !above(p) && target.exists(p);
+      if (key === "stats") return async (p: string) => (above(p) ? undefined : target.stats(p));
+      if (key === "read")
+        return (p: string, options?: Parameters<FilesApi["read"]>[1]) =>
+          above(p) ? (async function* () {})() : target.read(p, options);
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/**
  * Bundles a `node` script of the session's file view: its imports resolved through the view, the
  * Node modules a script may use supplied by the isolate's shims, the bundle held to the acceptance
  * check. Throws ENOENT for a missing script and EINVAL (the bundler's or the check's problems).
@@ -257,7 +277,7 @@ export async function bundleNodeScript(
   try {
     ({ code } = await bundle({
       esbuild,
-      files,
+      files: inProjects(files),
       root: "/",
       entry: script,
       packages: nodeModulesPackages(),
