@@ -127,6 +127,11 @@ describe("the harness in an embedding host", () => {
     const files = restFiles(harness, "host:ann");
     expect(await files.exists(path)).toBe(false);
     expect(await files.exists(`/proj/drafts/${one.id}.md`)).toBe(true);
+    // the project's rules hold, though the session's files do not have them
+    expect(await run(one.id, "write", { path: "/proj/ruled/a.md", content: "x" })).toMatchObject({
+      isError: true,
+    });
+    expect(await files.exists("/proj/ruled/a.md")).toBe(false);
   });
 
   it("takes the host's members: a reader's agent may read but not write", async () => {

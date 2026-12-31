@@ -34,6 +34,10 @@ const storage = new MemFilesApi();
 const seeded = (async () => {
   await storage.write("/proj/readme.md", [enc.encode("# proj\n")]);
   await storage.write("/proj/hidden/key.txt", [enc.encode("HIDDEN-DATA\n")]);
+  // the project's rules, in the files the host gives no session
+  await storage.write("/proj/.system/permission-rules", [
+    enc.encode(JSON.stringify({ deny: ["files.write:/ruled/**"] })),
+  ]);
 })();
 
 /** The host's rule for agents and members: no `<project>/hidden/` folder. */
@@ -84,7 +88,8 @@ function narrowed(files: FilesApi): FilesApi {
   });
 }
 
-/** The storage as one agent session works on it: `/proj/draft.md` is its own, kept aside. */
+/** The storage as one agent session works on it: `/proj/draft.md` is its own, kept aside, and the
+ * project's system folder is not in it. */
 const drafted = (files: FilesApi, session: string): FilesApi =>
   new Proxy(files, {
     get(target, key, receiver) {
@@ -92,7 +97,11 @@ const drafted = (files: FilesApi, session: string): FilesApi =>
       if (typeof value !== "function") return value;
       return (path: unknown, ...rest: unknown[]) =>
         value.apply(target, [
-          path === "/proj/draft.md" ? `/proj/drafts/${session}.md` : path,
+          path === "/proj/draft.md"
+            ? `/proj/drafts/${session}.md`
+            : typeof path === "string" && path.startsWith("/proj/.system/")
+              ? "/proj/none"
+              : path,
           ...rest,
         ]);
     },

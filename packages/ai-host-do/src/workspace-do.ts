@@ -453,7 +453,7 @@ export class Workspace extends DurableObject<Env> {
       backend: (name) => databaseDoOf(env, name),
       access: (project, user) => this.#access(project, user),
       decide: async (facts, req) => {
-        const decide = await this.#decider(facts, await this.#store);
+        const decide = await this.#decider(facts);
         return this.#settled(decide(req.area, req.action, req.target), facts);
       },
       consume: async (facts, id) => this.#registry.consume(id, facts.session, facts.user),
@@ -1213,7 +1213,10 @@ export class Workspace extends DurableObject<Env> {
             ignoreRules: async (project: string) =>
               ignoreRules([
                 this.env.IGNORE,
-                await tryReadText(store, `/${project}/${DEFAULT_SYSTEM_FOLDER}/${IGNORE_FILE}`),
+                await tryReadText(
+                  await this.#store,
+                  `/${project}/${DEFAULT_SYSTEM_FOLDER}/${IGNORE_FILE}`,
+                ),
               ]),
           }
         : {}),
@@ -1408,10 +1411,9 @@ export class Workspace extends DurableObject<Env> {
    */
   async #decider(
     facts: AgentSessionFacts,
-    store: FilesApi,
   ): Promise<(area: string, action: string, target: string) => ModeVerdict> {
     const auto = this.#auto;
-    const { mode, extra, layers, recorded } = await this.#modeState(facts, store);
+    const { mode, extra, layers, recorded } = await this.#modeState(facts);
     const decideIn = (m: ResolvedMode, req: ModeRequest): ModeVerdict => {
       if (m.classifier) {
         const d = decideAuto(req, { mode: m, layers, protectedPaths: auto.protectedPaths });
@@ -1482,7 +1484,7 @@ export class Workspace extends DurableObject<Env> {
         : DEFAULT_MODE;
   }
 
-  async #modeState(facts: AgentSessionFacts, store: FilesApi) {
+  async #modeState(facts: AgentSessionFacts) {
     const root = `/${facts.project}`;
     const state = this.#registry.userSession(facts.user);
     const fallen = this.#denials.fallenBack(facts.session);
@@ -1491,7 +1493,11 @@ export class Workspace extends DurableObject<Env> {
     const name = this.#modeName(facts);
     const mode = effective(modeOf(name, this.#modes));
     const projectRules = parseRules(
-      await tryReadText(store, `${root}/${DEFAULT_SYSTEM_FOLDER}/${PERMISSION_RULES_FILE}`),
+      await tryReadText(
+        // the workspace's own, whatever files a host gives this session
+        await this.#store,
+        `${root}/${DEFAULT_SYSTEM_FOLDER}/${PERMISSION_RULES_FILE}`,
+      ),
     );
     const layers: RuleLayer[] = [
       { source: "deployment", rules: this.#deploymentRules },
@@ -1520,7 +1526,7 @@ export class Workspace extends DurableObject<Env> {
       decide: async (checks) => {
         const root = `/${facts.project}`;
         // Read once per operation: the user session's mode and rules, and the project's rules.
-        const decideOne = await this.#decider(facts, store);
+        const decideOne = await this.#decider(facts);
         const definitions = `${root}/${DEFINITIONS_FOLDER}`.toLowerCase();
         return checks.map(([action, path]): ModeVerdict => {
           // Outside the project nothing is decided here: the roles and the capability refuse it.
@@ -1722,8 +1728,8 @@ export class Workspace extends DurableObject<Env> {
    */
   async #tasksMode(facts: AgentSessionFacts, subject: string, call: TasksCall): Promise<void> {
     const store = await this.#store;
-    const { mode } = await this.#modeState(facts, store);
-    const decideOne = await this.#decider(facts, store);
+    const { mode } = await this.#modeState(facts);
+    const decideOne = await this.#decider(facts);
     const decision = this.#settled(decideOne("tasks", "publish", subject), facts);
     if (decision.verdict === "deny")
       throw codedError(
@@ -2079,10 +2085,7 @@ export class Workspace extends DurableObject<Env> {
     if (sql.exec("SELECT 1 FROM uhp_started WHERE session = ?", facts.session).toArray().length)
       return;
     const store = await this.#store;
-    const verdict = this.#settled(
-      (await this.#decider(facts, store))("agents", "remote", target),
-      facts,
-    );
+    const verdict = this.#settled((await this.#decider(facts))("agents", "remote", target), facts);
     const request: ApprovalRequest = {
       id: await approvalId(facts.session, "remote", target),
       session: facts.session,
@@ -2463,7 +2466,7 @@ export class Workspace extends DurableObject<Env> {
     if (!access.member || !decide(access.grants, req))
       throw codedError("EACCES", `may not run ${kind} code here (code.run:${kind})`);
     const store = await this.#store;
-    const verdict = this.#settled((await this.#decider(facts, store))("code", "run", kind), facts);
+    const verdict = this.#settled((await this.#decider(facts))("code", "run", kind), facts);
     if (verdict.verdict === "allow") return;
     const content = new TextEncoder().encode(String(call.content));
     const id = await approvalId(facts.session, "run", line, content);
@@ -2803,8 +2806,7 @@ export class Workspace extends DurableObject<Env> {
     const access = await this.#access(facts.project, facts.user);
     if (!access.member)
       throw codedError("EACCES", `${facts.user} is not a member of ${facts.project}`);
-    const store = await this.#store;
-    const { mode, extra, layers, recorded } = await this.#modeState(facts, store);
+    const { mode, extra, layers, recorded } = await this.#modeState(facts);
     const strictest = (verdicts: ModeVerdict[]) =>
       verdicts.reduce((a, b) => (STRICTNESS[b.verdict] > STRICTNESS[a.verdict] ? b : a));
     const out: { name: string; verdict: ModeVerdict; definition?: ToolDefinition }[] = [];
@@ -3641,10 +3643,7 @@ export class Workspace extends DurableObject<Env> {
       throw codedError("EACCES", `may not reach ${shown} (net.${action}:${host})`);
     const prefix = write ? path.slice(0, path.lastIndexOf("/")) : "";
     const target = `${host}${prefix}`;
-    const verdict = this.#settled(
-      (await this.#decider(facts, store))("net", action, target),
-      facts,
-    );
+    const verdict = this.#settled((await this.#decider(facts))("net", action, target), facts);
     if (verdict.verdict === "allow") return undefined;
     const id = await approvalId(facts.session, "net", `${action} ${target}`);
     const request: ApprovalRequest = {
@@ -3914,8 +3913,8 @@ export class Workspace extends DurableObject<Env> {
     mayAsk: boolean,
   ): Promise<void> {
     const store = await this.#store;
-    const { mode } = await this.#modeState(facts, store);
-    const decideOne = await this.#decider(facts, store);
+    const { mode } = await this.#modeState(facts);
+    const decideOne = await this.#decider(facts);
     const decision = this.#settled(decideOne("memory", "write", kind), facts);
     if (decision.verdict === "deny")
       throw codedError(
