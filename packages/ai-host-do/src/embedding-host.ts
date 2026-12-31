@@ -45,8 +45,13 @@ export interface EmbeddingHost {
   /**
    * The files of a workspace (its first-level folders are its projects), as agents and members may
    * see them under the host's rules: what the host hides is neither listed nor readable through it.
+   *
+   * With `session`, the files as one agent session reads and writes them
+   * (statewalker/statewalker-root#1243): the host may give each its own (a draft of what it writes,
+   * say). It is the session the user talks to, for its sub-agents too. Without, the workspace's own:
+   * members' views, the harness's settings, roles and definitions.
    */
-  files?(workspace: string, env: unknown): Promise<FilesApi>;
+  files?(workspace: string, env: unknown, session?: string): Promise<FilesApi>;
   /**
    * The members of a project of a workspace and their roles (`owner`, `editor`, `viewer`, or the
    * project's own, defined in its roles file), `undefined` when the host does not know the project:
