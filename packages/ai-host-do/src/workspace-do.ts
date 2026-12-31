@@ -1167,10 +1167,18 @@ export class Workspace extends DurableObject<Env> {
     return gatedFilesRpc(store, options, agent ? this.#modeGate(agent, store) : undefined);
   }
 
+  /** The files as an agent session works on them: an embedding host may give each session its own
+   * (statewalker/statewalker-root#1243), a sub-agent's being its root session's. */
+  async #sessionStore(agent?: AgentSessionFacts): Promise<FilesApi> {
+    const host = embeddingHost();
+    if (!agent || !host?.files) return this.#store;
+    return host.files(this.#name, this.env, agent.lineage?.[0] ?? agent.session);
+  }
+
   /** The store and options of the gated view a capability holds (before the mode). */
   async #gatedOptions(capability: string, turn?: string) {
-    const metered = this.#meteredStore(await this.#store);
     const agent = await this.#authority.agentSessionOf(capability).catch(() => undefined);
+    const metered = this.#meteredStore(await this.#sessionStore(agent));
     // An agent session's every change is recorded first, with the file's pre-image (#191).
     const raw = agent
       ? this.#preImaged(metered, agent, this.#turnOf(agent.session, turn))
@@ -1316,8 +1324,8 @@ export class Workspace extends DurableObject<Env> {
       .map(String)
       .filter((t) => this.#turnOf(facts.session, t));
     const children = (Array.isArray(req?.children) ? req.children : []).map(String);
-    const store = await this.#store;
-    const retention = await this.#retention(store);
+    const store = await this.#sessionStore(facts);
+    const retention = await this.#retention(await this.#store);
     await this.#adjustPreImages(
       this.#preImages.prune(facts.lineage?.[0] ?? facts.session, retention),
     );

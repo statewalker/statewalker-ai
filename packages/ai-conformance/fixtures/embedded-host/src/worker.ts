@@ -84,6 +84,20 @@ function narrowed(files: FilesApi): FilesApi {
   });
 }
 
+/** The storage as one agent session works on it: `/proj/draft.md` is its own, kept aside. */
+const drafted = (files: FilesApi, session: string): FilesApi =>
+  new Proxy(files, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      if (typeof value !== "function") return value;
+      return (path: unknown, ...rest: unknown[]) =>
+        value.apply(target, [
+          path === "/proj/draft.md" ? `/proj/drafts/${session}.md` : path,
+          ...rest,
+        ]);
+    },
+  });
+
 /** What the host saw of one session: its tools' calls, its hooks, and the signals it got. */
 interface Seen {
   calls: { tool: string; user: string; project: string; turn: boolean; signal: boolean }[];
@@ -251,10 +265,10 @@ const host: EmbeddingHost = {
     if (!m) throw Object.assign(new Error("EAUTH: not a token of the host's"), { code: "EAUTH" });
     return { user: String(m[1]), workspace: WORKSPACE, expires: Date.now() + 3_600_000 };
   },
-  async files(workspace) {
+  async files(workspace, _env, session) {
     if (workspace !== WORKSPACE) throw new Error(`EIO: the host has no workspace ${workspace}`);
     await seeded;
-    return narrowed(storage);
+    return narrowed(session ? drafted(storage, session) : storage);
   },
   async members(_workspace, project) {
     if (project === "proj") return { ann: ["owner"], bob: ["reader"] };

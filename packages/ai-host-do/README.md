@@ -88,6 +88,11 @@ export default {
 // the six classes; vars BINDING_PREFIX = "AI_", ROUTE_PREFIX = "/ai".
 ```
 
+`files` gets a third argument for an agent session's own reads and writes: the id of the session the
+user talks to (its sub-agents' too). A host may then give that session files of its own, for example
+a draft that the user accepts later. Without it, the files are the workspace's: members' views, the
+harness's settings, roles and definitions.
+
 The host can also give the agent its own tools, decide every tool call by its own rules, and run
 hooks before a turn's first tool call (statewalker/statewalker-root#937):
 

@@ -109,6 +109,26 @@ describe("the harness in an embedding host", () => {
     }
   });
 
+  it("asks for the files of the session that reads and writes, so that each may have its own", async () => {
+    const ann = restClient(harness, "host:ann");
+    await ann.setMode({ mode: "acceptEdits" });
+    const one = await ann.startSession({ project: "proj" });
+    const two = await ann.startSession({ project: "proj" });
+    const run = async (session: string, tool: string, args: unknown) =>
+      toolResult(await ann.sendMessage(session, { content: call(tool, args) }));
+    const path = "/proj/draft.md";
+    await run(one.id, "write", { path, content: "the draft of one\n" });
+    // its file tools and its shell read it back; the other session and the member do not see it
+    expect((await run(one.id, "read", { path }))?.output).toContain("the draft of one");
+    expect((await run(one.id, "bash", { command: `cat ${path}` }))?.output).toContain(
+      "the draft of one",
+    );
+    expect(await run(two.id, "read", { path })).toMatchObject({ isError: true });
+    const files = restFiles(harness, "host:ann");
+    expect(await files.exists(path)).toBe(false);
+    expect(await files.exists(`/proj/drafts/${one.id}.md`)).toBe(true);
+  });
+
   it("takes the host's members: a reader's agent may read but not write", async () => {
     const bob = restClient(harness, "host:bob");
     await bob.setMode({ mode: "acceptEdits" });
