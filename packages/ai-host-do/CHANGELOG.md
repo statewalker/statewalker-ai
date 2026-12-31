@@ -1,5 +1,11 @@
 # @statewalker/ai-host-do
 
+## 0.10.0
+
+### Minor Changes
+
+- 534dbfd: An embedding host's `files(workspace, env, session)` is told which agent session reads and writes, so that it can give a session files of its own (statewalker/statewalker-root#1243).
+
 ## 0.9.0
 
 ### Minor Changes
