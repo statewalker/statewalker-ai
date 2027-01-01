@@ -1208,16 +1208,17 @@ export function purgeFlue(sql: {
  * session's model, metered like any request): the reply's text. A refusal or an error is thrown.
  */
 export function completeWith(models: ModelPort): Complete {
-  return async ({ system, prompt, maxOutputTokens, signal }) => {
+  return async ({ system, prompt, maxOutputTokens, signal, onUsage }) => {
     if (signal?.aborted) throw new Error("EIO: the summarizer was cut short");
     const context = normalizeContext({
       systemPrompt: system,
       messages: [{ role: "user", content: prompt, timestamp: Date.now() }],
     } as never);
-    const { message: reply } = await models.request({
+    const { message: reply, attempts } = await models.request({
       context: plain(context),
       ...(maxOutputTokens ? { maxTokens: maxOutputTokens } : {}),
     });
+    for (const { usage } of attempts) onUsage?.(usage);
     if (reply.stopReason === "error" || reply.stopReason === "aborted")
       throw new Error(
         `EIO: the summarizer's model failed: ${reply.errorMessage ?? reply.stopReason}`,

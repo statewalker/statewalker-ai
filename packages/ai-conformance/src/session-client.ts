@@ -183,6 +183,7 @@ export interface ModelUsage {
   input_tokens: number;
   output_tokens: number;
   cached_tokens: number;
+  cache_write_tokens?: number;
   /** In the model's price unit, when it has prices. */
   cost?: number;
   latency_ms: number;
@@ -430,6 +431,7 @@ export interface ModelUsageRecord {
   input_tokens: number;
   output_tokens: number;
   cached_tokens: number;
+  cache_write_tokens: number;
   cost?: number;
   latency_ms: number;
   outcome: string;
@@ -463,6 +465,7 @@ export interface UsageTotals {
   input_tokens: number;
   output_tokens: number;
   cached_tokens: number;
+  cache_write_tokens: number;
   cost: number;
 }
 

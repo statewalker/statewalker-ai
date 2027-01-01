@@ -518,6 +518,8 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
         expires INTEGER NOT NULL, PRIMARY KEY (turn, approval));
       CREATE TABLE IF NOT EXISTS turn_substitutions (turn TEXT PRIMARY KEY, requested TEXT NOT NULL,
         used TEXT NOT NULL, reason TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS compaction_usage (seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        turn TEXT NOT NULL, usage TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS turn_children (turn TEXT NOT NULL, session TEXT NOT NULL,
         PRIMARY KEY (turn, session));
       CREATE TABLE IF NOT EXISTS cancelled_approvals (turn TEXT NOT NULL, approval TEXT NOT NULL,
@@ -669,17 +671,21 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
   }
 
   /**
-   * The model usage of the items matching `where`, totalled (statewalker/statewalker-root#181):
-   * every request the items record, the failed ones a fallback names included. None without one.
+   * The model usage of the turns matching `where`, totalled (statewalker/statewalker-root#181):
+   * every request their items record, the failed ones a fallback names included, and those that
+   * shortened the history before them (statewalker/statewalker-platform#866). None without one.
    */
   #usage(where: string, ...args: unknown[]): UsageTotals | undefined {
     const row = this.#one<Record<string, unknown>>(
       `SELECT count(*) AS requests,
-        total(json_extract(body, '$.usage.input_tokens')) AS input_tokens,
-        total(json_extract(body, '$.usage.output_tokens')) AS output_tokens,
-        total(json_extract(body, '$.usage.cached_tokens')) AS cached_tokens,
-        total(json_extract(body, '$.usage.cost')) AS cost
-        FROM items WHERE json_extract(body, '$.usage.model') IS NOT NULL${where ? ` AND ${where}` : ""}`,
+        total(json_extract(usage, '$.input_tokens')) AS input_tokens,
+        total(json_extract(usage, '$.output_tokens')) AS output_tokens,
+        total(json_extract(usage, '$.cached_tokens')) AS cached_tokens,
+        total(json_extract(usage, '$.cache_write_tokens')) AS cache_write_tokens,
+        total(json_extract(usage, '$.cost')) AS cost
+        FROM (SELECT turn, json_extract(body, '$.usage') AS usage FROM items
+            WHERE json_extract(body, '$.usage.model') IS NOT NULL
+          UNION ALL SELECT turn, usage FROM compaction_usage) WHERE ${where}`,
       ...args,
     );
     if (!row || !Number(row.requests)) return undefined;
@@ -688,6 +694,7 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
       input_tokens: Number(row.input_tokens),
       output_tokens: Number(row.output_tokens),
       cached_tokens: Number(row.cached_tokens),
+      cache_write_tokens: Number(row.cache_write_tokens),
       cost: Number(row.cost),
     };
   }
@@ -1205,6 +1212,12 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
           signal,
           onSummary: (summary) => this.#log("summary.created", turn, summary),
           onThrash: (info) => this.#log("context.over_budget", turn, info),
+          onUsage: (usage) =>
+            this.#sql.exec(
+              "INSERT INTO compaction_usage (turn, usage) VALUES (?, ?)",
+              turn,
+              JSON.stringify(usage),
+            ),
           onTopics: () => {
             topics = true;
           },
@@ -2464,6 +2477,7 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
       "approval_answers",
       "approval_expiry",
       "turn_substitutions",
+      "compaction_usage",
       "turn_children",
       "agent_origin_turns",
       "cancelled_approvals",
@@ -2716,7 +2730,7 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
     if (this.#running || (await this.status()) === "running")
       throw codedError("EBUSY", "the agent session is running");
     this.#sql.exec(
-      "DELETE FROM agent_config; DELETE FROM agent_turns; DELETE FROM items; DELETE FROM events; DELETE FROM approval_answers; DELETE FROM approval_expiry; DELETE FROM turn_substitutions; DELETE FROM summaries; DELETE FROM topics; DELETE FROM turn_children; DELETE FROM agent_origin_turns; DELETE FROM cancelled_approvals; DELETE FROM revert_approvals;",
+      "DELETE FROM agent_config; DELETE FROM agent_turns; DELETE FROM items; DELETE FROM events; DELETE FROM approval_answers; DELETE FROM approval_expiry; DELETE FROM turn_substitutions; DELETE FROM summaries; DELETE FROM compaction_usage; DELETE FROM topics; DELETE FROM turn_children; DELETE FROM agent_origin_turns; DELETE FROM cancelled_approvals; DELETE FROM revert_approvals;",
     );
     for (const wake of [...this.#waiters]) wake();
   }

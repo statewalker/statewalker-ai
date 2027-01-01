@@ -346,6 +346,72 @@ describe("compaction", () => {
     });
   });
 
+  it("counts the summarizer's requests in the usage of the turn they made room for, a failed one too", async () => {
+    const usage = {
+      model: "m",
+      provider: "p",
+      input_tokens: 10,
+      output_tokens: 2,
+      cached_tokens: 3,
+      cache_write_tokens: 5,
+      cost: 7,
+      latency_ms: 1,
+      outcome: "ok" as const,
+      charged: true,
+    };
+    let down = false;
+    const h = await harness(
+      { budgetTokens: 1, tail: { messages: 1 }, groupSize: 1 },
+      {
+        async summarize(_input, _signal, onUsage) {
+          onUsage?.(usage);
+          if (down) throw new Error("EIO: an unparsable reply");
+          return { content: "S" };
+        },
+      },
+    );
+    const answer: ItemInput[] = [
+      // Recorded before the provider's cache writes were told.
+      {
+        kind: "message",
+        role: "assistant",
+        text: "ok",
+        usage: { ...usage, cache_write_tokens: undefined },
+      },
+    ];
+    await h.say("one", answer);
+    await h.say("two", answer);
+    down = true;
+    await h.say("three", answer);
+    const ids = [...new Set((await h.core.items()).items.map((i) => i.turn))];
+    const totals = await Promise.all(ids.map(async (id) => (await h.core.turn(id)).usage));
+    const once = {
+      requests: 1,
+      input_tokens: 10,
+      output_tokens: 2,
+      cached_tokens: 3,
+      cache_write_tokens: 0,
+      cost: 7,
+    };
+    const twice = {
+      requests: 2,
+      input_tokens: 20,
+      output_tokens: 4,
+      cached_tokens: 6,
+      cache_write_tokens: 5,
+      cost: 14,
+    };
+    expect(totals).toEqual([once, twice, twice]);
+    expect(await h.core.usage()).toMatchObject({ requests: 5, cache_write_tokens: 10 });
+    const rows = () =>
+      h.sql.db.prepare("SELECT COUNT(*) AS n FROM compaction_usage").get()?.n as number;
+    await h.core.rewind({ to_turn: ids[1] ?? "" });
+    await h.core.eraseBranch(ids[2] ?? "");
+    expect(rows()).toBe(1);
+    await h.core.purge();
+    expect(rows()).toBe(0);
+  });
+
   it("purging the session removes its summaries with its items", async () => {
     const h = await harness({ budgetTokens: 1, tail: { messages: 1 }, groupSize: 1 });
     await h.say("one");

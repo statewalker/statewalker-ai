@@ -164,8 +164,9 @@ export async function responseOf(
   const usage = { input: 0, output: 0, cached: 0 };
   for (const item of items)
     if (item.usage && item.kind !== "model_fallback") {
-      // OpenAI counts cached tokens among the input tokens; the gateway apart.
-      usage.input += item.usage.input_tokens + item.usage.cached_tokens;
+      // OpenAI counts tokens read from a cache or written to it among the input; the gateway apart.
+      usage.input +=
+        item.usage.input_tokens + item.usage.cached_tokens + (item.usage.cache_write_tokens ?? 0);
       usage.output += item.usage.output_tokens;
       usage.cached += item.usage.cached_tokens;
     }

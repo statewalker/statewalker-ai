@@ -5,6 +5,7 @@
 // contents (statewalker/statewalker-root#174): it is given the current topics and returns the ones
 // the range extends or adds, with refs to the range's items (never to summaries). The model is
 // called with no tools.
+import type { ModelUsage } from "@statewalker/ai-environment";
 import type { Item } from "../api.js";
 import type { Topic, TopicUpdate } from "./topics.js";
 import { createTrimPolicy, type TrimPolicy, trimToolResult } from "./trim.js";
@@ -50,7 +51,12 @@ export interface SummaryOutput {
 }
 
 export interface Summarizer {
-  summarize(input: SummarizerInput, signal?: AbortSignal): Promise<SummaryOutput>;
+  /** `onUsage` is told each model request it makes, a failed one included. */
+  summarize(
+    input: SummarizerInput,
+    signal?: AbortSignal,
+    onUsage?: (usage: ModelUsage) => void,
+  ): Promise<SummaryOutput>;
 }
 
 /** One model call: a system prompt and a user prompt in, the reply's text out. No tools. */
@@ -59,6 +65,8 @@ export type Complete = (request: {
   prompt: string;
   maxOutputTokens: number;
   signal?: AbortSignal;
+  /** Told each request to a model the call made, a failed one included. */
+  onUsage?: (usage: ModelUsage) => void;
 }) => Promise<string>;
 
 export interface ModelSummarizerOptions {
@@ -226,7 +234,7 @@ export function createModelSummarizer(options: ModelSummarizerOptions): Summariz
   const trim = options.trim ?? createTrimPolicy();
   const maxOutputTokens = options.maxOutputTokens ?? 800;
   return {
-    async summarize(input, signal) {
+    async summarize(input, signal, onUsage) {
       const [system, prompt, ids] =
         input.kind === "items"
           ? [
@@ -242,7 +250,7 @@ export function createModelSummarizer(options: ModelSummarizerOptions): Summariz
       const topicIds =
         input.kind === "items" ? new Set((input.topics ?? []).map((t) => t.id)) : undefined;
       const first = parseSummary(
-        await options.complete({ system, prompt, maxOutputTokens, signal }),
+        await options.complete({ system, prompt, maxOutputTokens, signal, onUsage }),
         known,
         topicIds,
       );
@@ -253,6 +261,7 @@ export function createModelSummarizer(options: ModelSummarizerOptions): Summariz
           prompt,
           maxOutputTokens,
           signal,
+          onUsage,
         }),
         known,
         topicIds,

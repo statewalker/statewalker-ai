@@ -22,6 +22,7 @@
 // never promoted again: a row's `parent_id` is set once). Each depth-1 summary's call also writes
 // the session's table of contents (#174, `topics.ts`): it is given the topics on the path and its
 // topics are merged in, through the range's last turn.
+import type { ModelUsage } from "@statewalker/ai-environment";
 import type { Item } from "../api.js";
 import { type ItemRow, itemOf } from "../items.js";
 import type { SqlLike } from "../sql.js";
@@ -368,6 +369,7 @@ export class ContextShaper {
       signal?: AbortSignal;
       path?: readonly string[];
       onTopics?(topics: Topic[]): void;
+      onUsage?(usage: ModelUsage): void;
     },
   ): Promise<Summary | undefined> {
     const signal = hooks.signal;
@@ -385,7 +387,11 @@ export class ContextShaper {
     const last = items[items.length - 1];
     if (!first || !last) return undefined;
     const current = this.#topics.list({ path: hooks.path });
-    const out = await summarizer.summarize({ kind: "items", items, topics: current }, signal);
+    const out = await summarizer.summarize(
+      { kind: "items", items, topics: current },
+      signal,
+      hooks.onUsage,
+    );
     signal?.throwIfAborted();
     const summary = this.#insert(out, 1, first.seq, last.seq);
     const written = this.#topics.merge(out.topics, {
@@ -404,8 +410,9 @@ export class ContextShaper {
   async #promote(
     nodes: Node[],
     summarizer: Summarizer,
-    signal?: AbortSignal,
+    hooks: { signal?: AbortSignal; onUsage?(usage: ModelUsage): void },
   ): Promise<Summary | undefined> {
+    const signal = hooks.signal;
     let best: Summary[] = [];
     let run: Summary[] = [];
     for (const node of nodes) {
@@ -420,7 +427,11 @@ export class ContextShaper {
     if (!first || !last || best.length < Math.max(2, this.#options.promoteThreshold))
       return undefined;
     const depth = first.depth + 1;
-    const out = await summarizer.summarize({ kind: "summaries", summaries: best, depth }, signal);
+    const out = await summarizer.summarize(
+      { kind: "summaries", summaries: best, depth },
+      signal,
+      hooks.onUsage,
+    );
     signal?.throwIfAborted();
     const summary = this.#insert(out, depth, first.from_seq, last.to_seq);
     for (const child of best)
@@ -444,6 +455,8 @@ export class ContextShaper {
       onThrash?(info: { budget: number; estimated: number }): void;
       /** Told the topics a depth-1 summary's call wrote (statewalker/statewalker-root#174). */
       onTopics?(topics: Topic[]): void;
+      /** Told each model request the summaries took. */
+      onUsage?(usage: ModelUsage): void;
       /** The path of turns the context is on (statewalker/statewalker-root#190); none: every item. */
       path?: readonly string[];
     } = {},
@@ -461,7 +474,7 @@ export class ContextShaper {
       const summary =
         pass < this.#options.maxPasses
           ? ((await this.#group(nodes, tailStart, summarizer, hooks)) ??
-            (await this.#promote(nodes, summarizer, hooks.signal)))
+            (await this.#promote(nodes, summarizer, hooks)))
           : undefined;
       if (!summary) {
         hooks.onThrash?.({ budget, estimated });

@@ -7,6 +7,7 @@
 //   FAIL                      the model refuses the request (HTTP 400): the turn fails
 //   HOLD <name>               "OK", once the test releases <name> (a turn that stays running)
 //   BIG <name>                "OK", reporting 140000 prompt tokens (a context near a large window)
+//   WRITES <name>             "OK", reporting 30 more prompt tokens, written to the provider's cache
 //   SAY <text>                answers <text> word for word (the rest of the message, lines too)
 //   anything else             "OK"
 // A model name can be made to fail (`fail(name, status)`): its requests answer that HTTP status, so
@@ -214,12 +215,17 @@ export function scriptedModel(): ScriptedModel {
       message = { role: "assistant", content: "OK" };
       finish = "stop";
     }
+    // A prompt the provider also writes to its cache, as Claude's API does with prompt caching.
+    const writes = /^WRITES\b/.test(lastUserText) && lastIsUser ? 30 : 0;
     const big = /^BIG\b/.test(lastUserText) && lastIsUser;
     const usage = {
-      prompt_tokens: big ? 140_000 : 12,
+      prompt_tokens: big ? 140_000 : 12 + writes,
       completion_tokens: 3,
-      total_tokens: big ? 140_003 : 15,
-      prompt_tokens_details: { cached_tokens: 4 },
+      total_tokens: big ? 140_003 : 15 + writes,
+      prompt_tokens_details: {
+        cached_tokens: 4,
+        ...(writes ? { cache_write_tokens: writes } : {}),
+      },
     };
     if (!body.stream)
       return json(200, {

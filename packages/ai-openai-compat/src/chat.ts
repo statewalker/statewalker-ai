@@ -72,8 +72,9 @@ const usageOf = (items: Item[]) => {
   let completion = 0;
   for (const item of items)
     if (item.usage && item.kind !== "model_fallback") {
-      // Cached tokens are among the prompt tokens, as OpenAI counts them.
-      prompt += item.usage.input_tokens + item.usage.cached_tokens;
+      // Tokens read from a cache or written to it are among the prompt's, as OpenAI counts them.
+      prompt +=
+        item.usage.input_tokens + item.usage.cached_tokens + (item.usage.cache_write_tokens ?? 0);
       completion += item.usage.output_tokens;
     }
   return {
