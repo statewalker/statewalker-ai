@@ -403,8 +403,13 @@ describe("compaction", () => {
     };
     expect(totals).toEqual([once, twice, twice]);
     expect(await h.core.usage()).toMatchObject({ requests: 5, cache_write_tokens: 10 });
+    const rows = () =>
+      h.sql.db.prepare("SELECT COUNT(*) AS n FROM compaction_usage").get()?.n as number;
+    await h.core.rewind({ to_turn: ids[1] ?? "" });
+    await h.core.eraseBranch(ids[2] ?? "");
+    expect(rows()).toBe(1);
     await h.core.purge();
-    expect(h.sql.db.prepare("SELECT COUNT(*) AS n FROM compaction_usage").get()).toEqual({ n: 0 });
+    expect(rows()).toBe(0);
   });
 
   it("purging the session removes its summaries with its items", async () => {

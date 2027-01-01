@@ -2477,6 +2477,7 @@ export class AgentSessionCore implements Omit<AgentPort, "mcp" | "limits" | "own
       "approval_answers",
       "approval_expiry",
       "turn_substitutions",
+      "compaction_usage",
       "turn_children",
       "agent_origin_turns",
       "cancelled_approvals",
