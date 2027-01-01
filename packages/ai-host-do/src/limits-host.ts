@@ -7,6 +7,7 @@ import { codedError, DEFAULT_SYSTEM_FOLDER } from "@statewalker/ai-access";
 import {
   breachText,
   type CatalogProvider,
+  countedTokens,
   type Limit,
   LimitExceeded,
   LimitLedger,
@@ -15,6 +16,7 @@ import {
   type LimitState,
   type LimitWarning,
   limitsFor,
+  type ModelUsage,
   parseLimits,
   rateShare,
   type SqlLike,
@@ -337,10 +339,12 @@ export class WorkspaceLimits {
   /** Ends a provider reservation: counts the request and the tokens it took, if it was sent. */
   settleProvider(
     id: string,
-    usage: { input_tokens: number; output_tokens: number; cached_tokens: number } | undefined,
+    usage:
+      | Pick<ModelUsage, "input_tokens" | "output_tokens" | "cached_tokens" | "cache_write_tokens">
+      | undefined,
   ): void {
     // A provider counts every token of the prompt against its rate, cached ones too.
-    const tokens = usage ? usage.input_tokens + usage.cached_tokens + usage.output_tokens : 0;
+    const tokens = usage ? countedTokens(usage) + usage.cached_tokens : 0;
     this.ledger.settle(
       id,
       usage ? { model_requests: 1, model_tokens: tokens } : {},

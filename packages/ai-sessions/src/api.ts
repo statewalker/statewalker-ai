@@ -537,12 +537,18 @@ export interface TurnView {
   items: Item[];
 }
 
-/** Model usage totalled over requests: a turn's or a session's (statewalker/statewalker-root#181). */
+/**
+ * Model usage totalled over requests: a turn's or a session's (statewalker/statewalker-root#181).
+ * It counts the requests that shortened the session's history before a turn with that turn.
+ */
 export interface UsageTotals {
   requests: number;
   input_tokens: number;
   output_tokens: number;
+  /** Read from the providers' prompt caches. */
   cached_tokens: number;
+  /** Read and written to the providers' prompt caches; in neither count above. */
+  cache_write_tokens: number;
   /** In the models' price unit; 0 when none has prices. */
   cost: number;
 }

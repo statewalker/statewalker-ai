@@ -295,11 +295,15 @@ export async function responseOf(
   const ignored = (view.ignored ?? [])
     .filter((f) => f.startsWith(IGNORED_MARK))
     .map((f) => f.slice(IGNORED_MARK.length));
+  // The whole prompt: tokens read from a provider's cache or written to it are input too.
+  const input = view.usage
+    ? view.usage.input_tokens + view.usage.cached_tokens + view.usage.cache_write_tokens
+    : 0;
   const usage = view.usage
     ? {
-        input_tokens: view.usage.input_tokens + view.usage.cached_tokens,
+        input_tokens: input,
         output_tokens: view.usage.output_tokens,
-        total_tokens: view.usage.input_tokens + view.usage.cached_tokens + view.usage.output_tokens,
+        total_tokens: input + view.usage.output_tokens,
         cache_read_tokens: view.usage.cached_tokens,
       }
     : null;

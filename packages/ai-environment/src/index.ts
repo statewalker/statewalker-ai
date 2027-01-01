@@ -188,6 +188,7 @@ export {
 } from "./mode-gate.js";
 export {
   classifyModelError,
+  countedTokens,
   discoverModels,
   errorMessage,
   estimateRequest,

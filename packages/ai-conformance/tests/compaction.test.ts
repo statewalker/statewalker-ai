@@ -11,6 +11,7 @@ import {
   fakeModel,
   login,
   type ModelRequest,
+  modelUsage,
   restClient,
   rpcClient,
   type SessionClient,
@@ -119,6 +120,22 @@ describe.each(transports)("compaction over %s", (name, connect) => {
       },
       { depth: 1, from_seq: items[2]?.seq, to_seq: items[3]?.seq, through_turn: items[3]?.turn },
     ]);
+  });
+
+  it("counts the requests that summarized the history in the usage of the turn they came before", async () => {
+    const ann = await as(byMessages);
+    const session = await ann.startSession({ project: "alpha" });
+    const turns = [];
+    for (const w of ["one", "two", "three"])
+      turns.push(await ann.sendMessage(session.id, { content: `${t}-${w}` }));
+    // The third turn's tail is the second exchange: the first is summarized by one request.
+    expect(turns.map((turn) => turn.usage?.requests)).toEqual([1, 1, 2]);
+    expect(turns[2]?.usage).toMatchObject({ input_tokens: 16, output_tokens: 6, cached_tokens: 8 });
+    const records = (await modelUsage(byMessages, ADMIN_KEY)).filter(
+      (r) => r.session === session.id,
+    );
+    expect(records).toHaveLength(4);
+    expect((await ann.getSession(session.id)).usage).toMatchObject({ requests: 4 });
   });
 
   it("promotes summaries into a deeper one as the session grows", async () => {

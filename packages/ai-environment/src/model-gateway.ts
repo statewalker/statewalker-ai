@@ -46,13 +46,29 @@ export interface ModelUsage {
   provider: string;
   input_tokens: number;
   output_tokens: number;
+  /** Read from the provider's prompt cache. */
   cached_tokens: number;
+  /**
+   * Read and written to the provider's prompt cache: in neither `input_tokens` nor
+   * `cached_tokens`. Absent from a request recorded before it was told.
+   */
+  cache_write_tokens?: number;
   /** In the model's price unit, when it has prices. */
   cost?: number;
   latency_ms: number;
   outcome: ModelOutcome;
   /** Charged to the workspace's budget: false for a user-level provider (the user's own key). */
   charged: boolean;
+}
+
+/**
+ * The tokens of a request a limit counts: all but the ones read from the provider's cache. What was
+ * written to the cache was read in full, and is billed at least as input.
+ */
+export function countedTokens(
+  usage: Pick<ModelUsage, "input_tokens" | "output_tokens" | "cache_write_tokens">,
+): number {
+  return usage.input_tokens + (usage.cache_write_tokens ?? 0) + usage.output_tokens;
 }
 
 /** One attempt of a request: its usage, and what went wrong. */
@@ -350,6 +366,7 @@ function unavailable(
         input_tokens: 0,
         output_tokens: 0,
         cached_tokens: 0,
+        cache_write_tokens: 0,
         latency_ms: 0,
         outcome: "unavailable",
         charged: provider.level !== "user",
@@ -437,6 +454,7 @@ export class ModelGateway {
             input_tokens: 0,
             output_tokens: 0,
             cached_tokens: 0,
+            cache_write_tokens: 0,
             latency_ms: 0,
             outcome: rated ? "rate_limited" : "error",
             // Nothing was spent; the attempt is the budget's its provider charges (#180).
@@ -546,6 +564,7 @@ export class ModelGateway {
       input_tokens: u.input,
       output_tokens: u.output,
       cached_tokens: u.cacheRead,
+      cache_write_tokens: u.cacheWrite ?? 0,
       ...(cost !== undefined ? { cost } : {}),
       latency_ms: latency,
       outcome,

@@ -21,6 +21,7 @@ import {
   capOutput,
   codeEngines,
   codeKindOf,
+  countedTokens,
   type EngineInstance,
   type Executor,
   type ExecutorPlan,
@@ -212,10 +213,12 @@ async function modelSpan(
       let input = 0;
       let output = 0;
       let cached = 0;
+      let written = 0;
       for (const { usage } of response.attempts) {
         input += usage.input_tokens;
         output += usage.output_tokens;
         cached += usage.cached_tokens;
+        written += usage.cache_write_tokens ?? 0;
       }
       span.set({
         "model.id": last?.model,
@@ -223,6 +226,7 @@ async function modelSpan(
         "tokens.input": input,
         "tokens.output": output,
         "tokens.cached": cached,
+        "tokens.cache_write": written,
         attempts: response.attempts.length,
         fallback: response.attempts.length > 1,
         stop_reason: response.message.stopReason,
@@ -1155,7 +1159,7 @@ export class AgentSession extends DurableObject<Env> {
         if (!usage.charged) mine.model_requests += 1;
         for (const into of usage.charged ? [all] : [all, mine]) {
           if (!usage.charged) ownModel = usage.model;
-          into.model_tokens += usage.input_tokens + usage.output_tokens;
+          into.model_tokens += countedTokens(usage);
           into.model_spend += usage.cost ?? 0;
         }
       }

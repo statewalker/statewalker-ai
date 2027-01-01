@@ -86,6 +86,7 @@ import {
   checkModelsConfig,
   checkUserProvider,
   codeEngines,
+  countedTokens,
   DEFAULT_PRE_IMAGE_RETENTION,
   deploymentSecrets,
   discoverModels,
@@ -946,7 +947,7 @@ export class Workspace extends DurableObject<Env> {
           .settle(
             id,
             {
-              model_tokens: usage.input_tokens + usage.output_tokens,
+              model_tokens: countedTokens(usage),
               ...(usage.cost ? { model_spend: usage.cost } : {}),
             },
             this.#modelUsageMeta(meta),
@@ -955,6 +956,7 @@ export class Workspace extends DurableObject<Env> {
               input_tokens: usage.input_tokens,
               output_tokens: usage.output_tokens,
               cached_tokens: usage.cached_tokens,
+              cache_write_tokens: usage.cache_write_tokens ?? 0,
               outcome: usage.outcome,
             },
           )

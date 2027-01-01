@@ -398,6 +398,7 @@ describe.each(transports)("the model gateway over %s", (name, connect) => {
       input_tokens: 8,
       output_tokens: 3,
       cached_tokens: 4,
+      cache_write_tokens: 0,
       cost: 16,
       latency_ms: expect.any(Number),
       outcome: "ok",
@@ -414,6 +415,22 @@ describe.each(transports)("the model gateway over %s", (name, connect) => {
         project: `beta-${t}`,
       },
     ]);
+  });
+
+  it("tells the tokens written to the provider's cache apart from those read from it", async () => {
+    const ann = await as("ann");
+    const s = await ann.startSession({ project: `beta-${t}`, model: "smart" });
+    const turn = await ann.sendMessage(s.id, { content: "WRITES it" });
+    const counts = {
+      input_tokens: 8,
+      output_tokens: 3,
+      cached_tokens: 4,
+      cache_write_tokens: 30,
+    };
+    expect(answerItem(turn)?.usage).toMatchObject(counts);
+    expect(turn.usage).toMatchObject(counts);
+    const records = await modelUsage(deployment, ADMIN_KEY);
+    expect(records.filter((r) => r.session === s.id)).toMatchObject([counts]);
   });
 
   it.runIf(CAN.deploymentSecrets)(

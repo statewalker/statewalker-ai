@@ -34,7 +34,11 @@ export class ModelStore {
       project TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
       input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cached_tokens INTEGER NOT NULL,
       cost REAL, latency_ms INTEGER NOT NULL, outcome TEXT NOT NULL, charged INTEGER NOT NULL,
-      created INTEGER NOT NULL)`);
+      created INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL DEFAULT 0)`);
+    // A store made before the column: its requests never told what they wrote to a cache.
+    const columns = sql.exec("SELECT name FROM pragma_table_info('model_usage')").toArray();
+    if (!columns.some((c) => c.name === "cache_write_tokens"))
+      sql.exec("ALTER TABLE model_usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0");
   }
 
   userConfig(user: string): ModelsConfig | undefined {
@@ -84,8 +88,8 @@ export class ModelStore {
   record(usage: ModelUsage, meta: ModelRequestMeta): void {
     this.#sql.exec(
       `INSERT INTO model_usage (session, turn, user, project, provider, model, input_tokens,
-        output_tokens, cached_tokens, cost, latency_ms, outcome, charged, created)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        output_tokens, cached_tokens, cost, latency_ms, outcome, charged, created,
+        cache_write_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       meta.session,
       meta.turn ?? null,
       meta.user,
@@ -100,6 +104,7 @@ export class ModelStore {
       usage.outcome,
       usage.charged ? 1 : 0,
       Date.now(),
+      usage.cache_write_tokens ?? 0,
     );
   }
 
@@ -141,6 +146,7 @@ export class ModelStore {
         input_tokens: Number(r.input_tokens),
         output_tokens: Number(r.output_tokens),
         cached_tokens: Number(r.cached_tokens),
+        cache_write_tokens: Number(r.cache_write_tokens),
         ...(r.cost !== null && r.cost !== undefined ? { cost: Number(r.cost) } : {}),
         latency_ms: Number(r.latency_ms),
         outcome: String(r.outcome) as ModelUsage["outcome"],
