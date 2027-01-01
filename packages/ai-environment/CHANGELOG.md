@@ -1,5 +1,14 @@
 # @statewalker/ai-environment
 
+## 0.7.0
+
+### Minor Changes
+
+- ae12b58: A turn's usage counts all that was read for it. The requests that shorten a long session's history
+  before a turn are in that turn's `usage` (and the session's), and the tokens written to the
+  provider's prompt cache are told as `cache_write_tokens`, on each request and in the totals. A limit
+  in tokens counts them; the OpenAI and UHP projections have them among the input tokens.
+
 ## 0.6.0
 
 ### Minor Changes
