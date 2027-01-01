@@ -1,5 +1,25 @@
 # @statewalker/ai-uhp
 
+## 0.7.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-openai-compat crosses a breaking line
+  - @statewalker/ai-sessions crosses a breaking line
+
+### Patch Changes
+
+- ae12b58: A turn's usage counts all that was read for it. The requests that shorten a long session's history
+  before a turn are in that turn's `usage` (and the session's), and the tokens written to the
+  provider's prompt cache are told as `cache_write_tokens`, on each request and in the totals. A limit
+  in tokens counts them; the OpenAI and UHP projections have them among the input tokens.
+- Updated dependencies
+- Updated dependencies [ae12b58]
+  - @statewalker/ai-openai-compat@0.7.0
+  - @statewalker/ai-sessions@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes

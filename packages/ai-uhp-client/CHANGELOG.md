@@ -1,5 +1,20 @@
 # @statewalker/ai-uhp-client
 
+## 0.7.0
+
+### Minor Changes
+
+- Release of the changes since the last published version:
+  
+  - @statewalker/ai-environment crosses a breaking line
+  - @statewalker/ai-sessions crosses a breaking line
+
+### Patch Changes
+
+- Updated dependencies [ae12b58]
+  - @statewalker/ai-environment@0.7.0
+  - @statewalker/ai-sessions@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes
